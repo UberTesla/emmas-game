@@ -1,10 +1,13 @@
 import './style.css';
 import { SoundEffects } from './game/audio';
 import { GameLoop, resizeCanvasToDisplaySize } from './game/engine';
-import { computeCamera, renderGame } from './game/renderer';
+import { SwipeGestureTracker } from './game/gestures';
+import { computeCamera, renderGame, type SwipeCue } from './game/renderer';
 import {
   createGameState,
+  releaseDive,
   releaseJump,
+  requestDive,
   requestJump,
   startGame,
   stepGame,
@@ -90,6 +93,7 @@ const retryBtn = getEl<HTMLButtonElement>('#retry-btn');
 
 const state = createGameState(loadBestScore());
 const sound = new SoundEffects();
+const gestureTracker = new SwipeGestureTracker();
 sound.setMuted(loadMuted());
 
 const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -103,6 +107,32 @@ let stageSize = resizeCanvasToDisplaySize(canvas, ctx);
 let lastPhase: GamePhase | null = null;
 let lastScore = -1;
 let lastBest = -1;
+let swipeCue: SwipeCue | null = null;
+let pointerDownDuringGameOver = false;
+
+function spawnSwipeCue(clientX: number, clientY: number, action: 'jump' | 'dive'): void {
+  const rect = canvas.getBoundingClientRect();
+  swipeCue = {
+    x: clientX - rect.left,
+    y: clientY - rect.top,
+    action,
+    age: 0,
+    duration: 0.32,
+  };
+}
+
+function getGameOverReason(): string {
+  if (state.hitClearance === 'dive') {
+    return state.hitKind === 'log'
+      ? 'Crashed into a towering logjam — dive under it!'
+      : 'Hit an overhanging rock — dive under it!';
+  }
+  return state.hitKind === 'log'
+    ? 'Bonked a river log — jump over it!'
+    : state.hitKind === 'rock'
+      ? 'Bumped a river boulder — jump over it!'
+      : 'Splash! You hit an obstacle.';
+}
 
 function announce(message: string): void {
   srAnnouncer.textContent = '';
@@ -133,6 +163,9 @@ function syncUI(force = false): void {
   }
   if (force || state.phase !== lastPhase) {
     lastPhase = state.phase;
+    if (state.phase !== 'playing') {
+      gestureTracker.reset();
+    }
 
     startOverlay.hidden = state.phase !== 'title';
     pauseOverlay.hidden = state.phase !== 'paused';
@@ -144,12 +177,7 @@ function syncUI(force = false): void {
     pauseBtn.setAttribute('aria-label', state.phase === 'paused' ? 'Resume game' : 'Pause game');
 
     if (state.phase === 'gameover') {
-      const reason =
-        state.hitKind === 'log'
-          ? 'Bonked a floating log!'
-          : state.hitKind === 'rock'
-            ? 'Bumped a mossy river rock!'
-            : 'Splash! You hit an obstacle.';
+      const reason = getGameOverReason();
       gameOverReasonEl.textContent = reason;
       newBestNoteEl.hidden = !state.newBestAchieved;
       finalScoreEl.textContent = String(state.score);
@@ -174,16 +202,20 @@ function syncUI(force = false): void {
 
 function beginRun(): void {
   sound.unlock();
+  gestureTracker.reset();
+  pointerDownDuringGameOver = false;
+  swipeCue = null;
   startGame(state);
   if (document.activeElement instanceof HTMLElement) {
     document.activeElement.blur();
   }
   syncUI(true);
-  announce('Game started. Jump over logs and rocks.');
+  announce('Game started. Swipe up or tap to jump, swipe down to dive.');
 }
 
 function handleTogglePause(): void {
   if (togglePause(state)) {
+    gestureTracker.reset();
     if (state.phase === 'playing' && document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
@@ -202,11 +234,17 @@ function handleToggleMute(): void {
 }
 
 const draw = (): void => {
-  renderGame(ctx, state, stageSize.width, stageSize.height, { reducedMotion });
+  renderGame(ctx, state, stageSize.width, stageSize.height, { reducedMotion, swipeCue });
 };
 
 const loop = new GameLoop({
   update: (dt) => {
+    if (swipeCue) {
+      swipeCue.age += dt;
+      if (swipeCue.age >= swipeCue.duration) {
+        swipeCue = null;
+      }
+    }
     const cam = computeCamera(stageSize.width, stageSize.height);
     const prevBest = state.bestScore;
     const events = stepGame(state, dt, Math.random, cam.worldWidth);
@@ -235,23 +273,63 @@ restartFromPauseBtn.addEventListener('click', beginRun);
 pauseBtn.addEventListener('click', handleTogglePause);
 muteBtn.addEventListener('click', handleToggleMute);
 
-// Pointer / touch controls on canvas
+// Continuous touch / drag swipe + tap-to-jump on canvas
 canvas.addEventListener('pointerdown', (event) => {
   sound.unlock();
   if (state.phase === 'playing') {
     event.preventDefault();
-    requestJump(state);
+    pointerDownDuringGameOver = false;
+    try {
+      canvas.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore if pointer capture is unsupported for synthetic events.
+    }
+    gestureTracker.onPointerDown(event.pointerId, event.clientY, performance.now());
   } else if (state.phase === 'gameover' && state.gameOverCooldown <= 0) {
-    beginRun();
+    pointerDownDuringGameOver = true;
   }
 });
 
-window.addEventListener('pointerup', () => {
-  releaseJump(state);
+canvas.addEventListener('pointermove', (event) => {
+  if (state.phase !== 'playing') {
+    return;
+  }
+  const action = gestureTracker.onPointerMove(event.pointerId, event.clientY, performance.now());
+  if (action === 'jump') {
+    requestJump(state);
+    spawnSwipeCue(event.clientX, event.clientY, 'jump');
+  } else if (action === 'dive') {
+    requestDive(state);
+    spawnSwipeCue(event.clientX, event.clientY, 'dive');
+  }
 });
 
-window.addEventListener('pointercancel', () => {
+canvas.addEventListener('pointerup', (event) => {
+  if (state.phase === 'playing') {
+    const action = gestureTracker.onPointerUp(event.pointerId, event.clientY, performance.now());
+    if (action === 'jump') {
+      requestJump(state);
+      spawnSwipeCue(event.clientX, event.clientY, 'jump');
+    } else {
+      releaseJump(state);
+      releaseDive(state);
+    }
+  } else if (state.phase === 'gameover' && pointerDownDuringGameOver && state.gameOverCooldown <= 0) {
+    pointerDownDuringGameOver = false;
+    beginRun();
+  } else {
+    pointerDownDuringGameOver = false;
+    gestureTracker.reset();
+    releaseJump(state);
+    releaseDive(state);
+  }
+});
+
+canvas.addEventListener('pointercancel', (event) => {
+  pointerDownDuringGameOver = false;
+  gestureTracker.onPointerCancel(event.pointerId);
   releaseJump(state);
+  releaseDive(state);
 });
 
 // Keyboard controls
@@ -272,6 +350,16 @@ window.addEventListener('keydown', (event) => {
     if (state.phase === 'playing' || state.phase === 'paused') {
       event.preventDefault();
       handleTogglePause();
+    }
+    return;
+  }
+
+  const isDiveKey = code === 'ArrowDown' || code === 'KeyS';
+  if (isDiveKey) {
+    if (state.phase === 'playing') {
+      event.preventDefault();
+      sound.unlock();
+      requestDive(state);
     }
     return;
   }
@@ -305,6 +393,8 @@ window.addEventListener('keyup', (event) => {
   const code = event.code;
   if (code === 'Space' || code === 'ArrowUp' || code === 'KeyW') {
     releaseJump(state);
+  } else if (code === 'ArrowDown' || code === 'KeyS') {
+    releaseDive(state);
   }
 });
 
@@ -312,6 +402,7 @@ window.addEventListener('keyup', (event) => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && state.phase === 'playing') {
     togglePause(state);
+    gestureTracker.reset();
     syncUI(true);
   }
 });

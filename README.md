@@ -1,13 +1,14 @@
 # Emma's Game
 
-Swim upstream as a river fish and jump over drifting logs and mossy river rocks.
+Swim upstream as a river fish — jump over logs and mossy boulders, and dive under towering logjams and overhanging rocks.
 
 - **Live site:** https://ubertesla.github.io/emmas-game/
 - **Repository:** https://github.com/UberTesla/emmas-game
 
 ## Controls
 
-- **Jump:** Tap/click the river, or press `Space`, `↑`, or `W` (hold briefly for a higher leap)
+- **Touch / Mouse:** Keep your finger or button down — **swipe up** to jump, **swipe down** to dive (you can switch directions without lifting). **Tap/click** also jumps.
+- **Keyboard:** `Space`, `↑`, or `W` to jump · `↓` or `S` to dive
 - **Pause / Resume:** Click Pause, or press `P` / `Esc`
 - **Sound:** Click Sound, or press `M`
 

@@ -5,6 +5,7 @@ import type {
   GameEvent,
   GameState,
   Obstacle,
+  ObstacleClearance,
   ObstacleKind,
   Particle,
 } from './types';
@@ -12,12 +13,18 @@ import type {
 export const GAME_CONFIG = {
   fishX: 135,
   swimY: 26,
+  diveY: 94,
+  targetJumpApexY: -126,
   fishHalfWidth: 26,
   fishHalfHeight: 13,
   gravity: 1220,
   jumpVelocity: -610,
   jumpCutMultiplier: 0.78,
   jumpBufferSeconds: 0.12,
+  divePlungeVelocity: 440,
+  minDiveDuration: 0.72,
+  maxDiveDuration: 1.15,
+  diveBufferSeconds: 0.18,
   baseSpeed: 235,
   maxSpeed: 430,
   speedRampPerSecond: 3.2,
@@ -33,6 +40,12 @@ function createFishState(): FishState {
     y: GAME_CONFIG.swimY,
     vy: 0,
     inAir: false,
+    diving: false,
+    diveTimer: 0,
+    diveHeld: false,
+    diveHoldElapsed: 0,
+    diveBufferTimer: 0,
+    fastDropping: false,
     tailPhase: 0,
     pitch: 0,
     jumpBufferTimer: 0,
@@ -56,11 +69,15 @@ export function createGameState(bestScore = 0): GameState {
     gameOverCooldown: 0,
     hitShakeTimer: 0,
     hitKind: null,
+    hitClearance: null,
     nextObstacleId: 1,
     spawnTimer: GAME_CONFIG.initialSpawnDelay,
     lastObstacleKind: null,
     lastObstacleWidth: 0,
     sameKindRun: 0,
+    lastClearance: null,
+    sameClearanceRun: 0,
+    spawnedCount: 0,
     newBestAchieved: false,
     fish: createFishState(),
     obstacles: [],
@@ -81,11 +98,15 @@ export function startGame(state: GameState): void {
   state.gameOverCooldown = 0;
   state.hitShakeTimer = 0;
   state.hitKind = null;
+  state.hitClearance = null;
   state.nextObstacleId = 1;
   state.spawnTimer = GAME_CONFIG.initialSpawnDelay;
   state.lastObstacleKind = null;
   state.lastObstacleWidth = 0;
   state.sameKindRun = 0;
+  state.lastClearance = null;
+  state.sameClearanceRun = 0;
+  state.spawnedCount = 0;
   state.newBestAchieved = false;
   state.fish = createFishState();
   state.obstacles = [];
@@ -97,6 +118,7 @@ export function togglePause(state: GameState): boolean {
   if (state.phase === 'playing') {
     state.phase = 'paused';
     state.fish.jumpHeld = false;
+    state.fish.diveHeld = false;
     return true;
   }
   if (state.phase === 'paused') {
@@ -110,6 +132,9 @@ export function requestJump(state: GameState): void {
   if (state.phase !== 'playing') {
     return;
   }
+  state.fish.fastDropping = false;
+  state.fish.diveHeld = false;
+  state.fish.diveBufferTimer = 0;
   state.fish.jumpHeld = true;
   state.fish.jumpBufferTimer = GAME_CONFIG.jumpBufferSeconds;
 }
@@ -121,20 +146,79 @@ export function releaseJump(state: GameState): void {
   }
 }
 
+export function requestDive(state: GameState): void {
+  if (state.phase !== 'playing') {
+    return;
+  }
+  const fish = state.fish;
+  fish.jumpHeld = false;
+  fish.jumpBufferTimer = 0;
+  fish.diveHeld = true;
+  fish.diveBufferTimer = GAME_CONFIG.diveBufferSeconds;
+
+  if (fish.inAir) {
+    fish.fastDropping = true;
+    fish.vy = Math.max(fish.vy + 280, GAME_CONFIG.divePlungeVelocity);
+  } else if (fish.diving) {
+    fish.diveTimer = Math.max(fish.diveTimer, GAME_CONFIG.minDiveDuration * 0.75);
+    fish.diveHoldElapsed = 0;
+  }
+}
+
+export function releaseDive(state: GameState): void {
+  state.fish.diveHeld = false;
+}
+
 export function createObstacle(
   id: number,
   kind: ObstacleKind,
   spawnX: number,
   variant: 0 | 1,
+  clearance: ObstacleClearance = 'jump',
+  showHint = false,
 ): Obstacle {
+  if (clearance === 'dive') {
+    if (kind === 'log') {
+      return {
+        id,
+        kind,
+        clearance,
+        showHint,
+        x: spawnX,
+        width: variant === 0 ? 82 : 104,
+        heightAboveWater: 165,
+        depthBelowWater: 36,
+        bobPhase: (id * 1.37) % (Math.PI * 2),
+        variant,
+        cleared: false,
+      };
+    }
+
+    return {
+      id,
+      kind,
+      clearance,
+      showHint,
+      x: spawnX,
+      width: variant === 0 ? 70 : 90,
+      heightAboveWater: 165,
+      depthBelowWater: 36,
+      bobPhase: 0,
+      variant,
+      cleared: false,
+    };
+  }
+
   if (kind === 'log') {
     return {
       id,
       kind,
+      clearance,
+      showHint,
       x: spawnX,
-      width: variant === 0 ? 72 : 98,
+      width: variant === 0 ? 72 : 94,
       heightAboveWater: variant === 0 ? 24 : 28,
-      depthBelowWater: 28,
+      depthBelowWater: 240,
       bobPhase: (id * 1.37) % (Math.PI * 2),
       variant,
       cleared: false,
@@ -144,10 +228,12 @@ export function createObstacle(
   return {
     id,
     kind,
+    clearance,
+    showHint,
     x: spawnX,
     width: variant === 0 ? 44 : 56,
-    heightAboveWater: variant === 0 ? 46 : 62,
-    depthBelowWater: 24,
+    heightAboveWater: variant === 0 ? 44 : 54,
+    depthBelowWater: 240,
     bobPhase: 0,
     variant,
     cleared: false,
@@ -321,8 +407,24 @@ function pickNextObstacleKind(state: GameState, randomFn: () => number): Obstacl
   return randomFn() < 0.5 ? 'log' : 'rock';
 }
 
+function pickNextClearance(
+  state: GameState,
+  randomFn: () => number,
+): { clearance: ObstacleClearance; showHint: boolean } {
+  if (state.spawnedCount === 0) {
+    return { clearance: 'jump', showHint: true };
+  }
+  if (state.spawnedCount === 1) {
+    return { clearance: 'dive', showHint: true };
+  }
+  if (state.sameClearanceRun >= 2 && state.lastClearance !== null) {
+    return { clearance: state.lastClearance === 'jump' ? 'dive' : 'jump', showHint: false };
+  }
+  return { clearance: randomFn() < 0.5 ? 'jump' : 'dive', showHint: false };
+}
+
 function computeSpawnDelay(riverSpeed: number, lastWidth: number, randomFn: () => number): number {
-  const minGapPx = riverSpeed * 1.05 + lastWidth;
+  const minGapPx = riverSpeed * 1.12 + lastWidth;
   const minTime = minGapPx / riverSpeed;
   const extraTime = randomFn() * 0.55;
   return minTime + extraTime;
@@ -330,6 +432,23 @@ function computeSpawnDelay(riverSpeed: number, lastWidth: number, randomFn: () =
 
 function lerp(current: number, target: number, factor: number): number {
   return current + (target - current) * Math.min(1, Math.max(0, factor));
+}
+
+function enterDive(
+  state: GameState,
+  randomFn: () => number,
+  events: GameEvent[],
+): void {
+  const fish = state.fish;
+  fish.diving = true;
+  fish.fastDropping = false;
+  fish.diveTimer = GAME_CONFIG.minDiveDuration;
+  fish.diveHoldElapsed = 0;
+  fish.diveBufferTimer = 0;
+  fish.vy = GAME_CONFIG.divePlungeVelocity;
+  fish.scaleSquash = 0.2;
+  events.push('dive');
+  spawnBubbles(state, fish.x + 6, fish.y + 4, 6, randomFn);
 }
 
 export function stepGame(
@@ -366,7 +485,11 @@ export function stepGame(
     state.gameOverCooldown = Math.max(0, state.gameOverCooldown - dt);
     state.hitShakeTimer = Math.max(0, state.hitShakeTimer - dt);
     state.fish.tailPhase += dt * 2.2;
-    state.fish.y = lerp(state.fish.y, GAME_CONFIG.swimY - 8 + Math.sin(state.elapsed * 4.5) * 4, dt * 6);
+    state.fish.y = lerp(
+      state.fish.y,
+      GAME_CONFIG.swimY - 8 + Math.sin(state.elapsed * 4.5) * 4,
+      dt * 6,
+    );
     state.fish.pitch = lerp(state.fish.pitch, -0.22 + Math.sin(state.elapsed * 5) * 0.08, dt * 5);
     state.fish.scaleSquash = lerp(state.fish.scaleSquash, 0, dt * 8);
     advanceParticlesAndLabels(state, dt);
@@ -383,21 +506,35 @@ export function stepGame(
   state.hitShakeTimer = Math.max(0, state.hitShakeTimer - dt);
 
   const fish = state.fish;
-  fish.tailPhase += dt * (fish.inAir ? 15 : 12 + (state.riverSpeed - GAME_CONFIG.baseSpeed) * 0.025);
+  const speedBonus = (state.riverSpeed - GAME_CONFIG.baseSpeed) * 0.025;
+  fish.tailPhase += dt * (fish.inAir ? 15 : fish.diving ? 21 : 12 + speedBonus);
   fish.scaleSquash = lerp(fish.scaleSquash, 0, dt * 10);
 
   if (fish.jumpBufferTimer > 0) {
     fish.jumpBufferTimer = Math.max(0, fish.jumpBufferTimer - dt);
   }
+  if (fish.diveBufferTimer > 0) {
+    fish.diveBufferTimer = Math.max(0, fish.diveBufferTimer - dt);
+  }
 
-  // Launch jump when buffered and fish is in water
+  // Launch jump when buffered and fish is in water (including right out of a dive)
   if (!fish.inAir && fish.jumpBufferTimer > 0) {
+    const fromDeepWater = fish.y > GAME_CONFIG.swimY + 12;
+    fish.diving = false;
+    fish.diveTimer = 0;
+    fish.diveHoldElapsed = 0;
     fish.inAir = true;
-    fish.vy = GAME_CONFIG.jumpVelocity;
+    const riseDistance = Math.max(152, fish.y - GAME_CONFIG.targetJumpApexY);
+    fish.vy = -Math.sqrt(2 * GAME_CONFIG.gravity * riseDistance);
     fish.jumpBufferTimer = 0;
     fish.scaleSquash = 0.24;
     events.push('jump');
     spawnSplash(state, fish.x + 6, 0, 9, 0.95, randomFn);
+    if (fromDeepWater) {
+      spawnBubbles(state, fish.x, fish.y, 7, randomFn);
+    }
+  } else if (!fish.inAir && !fish.diving && fish.diveBufferTimer > 0) {
+    enterDive(state, randomFn, events);
   }
 
   if (fish.inAir) {
@@ -410,22 +547,57 @@ export function stepGame(
       spawnSplash(state, fish.x, 0, 6, 0.72, randomFn);
     }
 
-    const targetPitch = Math.max(-0.65, Math.min(0.72, Math.atan2(fish.vy, state.riverSpeed * 0.95)));
+    const targetPitch = Math.max(
+      -0.65,
+      Math.min(0.76, Math.atan2(fish.vy, state.riverSpeed * 0.95)),
+    );
     fish.pitch = lerp(fish.pitch, targetPitch, dt * 14);
 
     if (fish.y >= GAME_CONFIG.swimY && fish.vy > 0) {
       fish.y = GAME_CONFIG.swimY;
-      fish.vy = 0;
       fish.inAir = false;
-      fish.scaleSquash = -0.22;
       events.push('land');
       spawnSplash(state, fish.x + 8, 0, 10, 0.85, randomFn);
       spawnBubbles(state, fish.x, 12, 4, randomFn);
+
+      if (fish.fastDropping || fish.diveBufferTimer > 0) {
+        enterDive(state, randomFn, events);
+      } else {
+        fish.vy = 0;
+        fish.scaleSquash = -0.22;
+      }
+    }
+  } else if (fish.diving) {
+    fish.diveTimer = Math.max(0, fish.diveTimer - dt);
+    fish.diveHoldElapsed += dt;
+
+    const targetY = GAME_CONFIG.diveY + Math.sin(state.elapsed * 7) * 2.5;
+    if (fish.y < targetY - 6) {
+      fish.y = Math.min(targetY, fish.y + GAME_CONFIG.divePlungeVelocity * dt);
+      fish.pitch = lerp(fish.pitch, 0.5, dt * 14);
+    } else {
+      fish.y = lerp(fish.y, targetY, dt * 12);
+      fish.pitch = lerp(fish.pitch, 0.04, dt * 12);
+    }
+
+    if (randomFn() < dt * 14) {
+      spawnBubbles(state, fish.x - 22, fish.y + 2, 1, randomFn);
+    }
+
+    if (
+      fish.diveTimer <= 0 &&
+      (!fish.diveHeld || fish.diveHoldElapsed >= GAME_CONFIG.maxDiveDuration)
+    ) {
+      fish.diving = false;
+      fish.diveHoldElapsed = 0;
     }
   } else {
     const bob = Math.sin(state.elapsed * 5.2) * 2.5;
+    const prevY = fish.y;
     fish.y = lerp(fish.y, GAME_CONFIG.swimY + bob, dt * 10);
-    fish.pitch = lerp(fish.pitch, Math.cos(state.elapsed * 5.2) * 0.04, dt * 10);
+    const risingFromDive = prevY - fish.y > 0.6;
+    const targetPitch = risingFromDive ? -0.24 : Math.cos(state.elapsed * 5.2) * 0.04;
+    fish.pitch = lerp(fish.pitch, targetPitch, dt * 10);
 
     if (randomFn() < dt * 4.5) {
       spawnBubbles(state, fish.x - 24, fish.y + 4, 1, randomFn);
@@ -444,14 +616,23 @@ export function stepGame(
     }
   }
 
-  // Spawn obstacles with fair dynamic spacing
+  // Spawn obstacles with fair dynamic spacing and mixed jump-over / dive-under clearance
   state.spawnTimer -= dt;
   if (state.spawnTimer <= 0) {
     const kind = pickNextObstacleKind(state, randomFn);
+    const { clearance, showHint } = pickNextClearance(state, randomFn);
     const variant: 0 | 1 = randomFn() < 0.5 ? 0 : 1;
     const spawnX = Math.max(spawnEdgeX, 640) + 80;
-    const obstacle = createObstacle(state.nextObstacleId, kind, spawnX, variant);
+    const obstacle = createObstacle(
+      state.nextObstacleId,
+      kind,
+      spawnX,
+      variant,
+      clearance,
+      showHint,
+    );
     state.nextObstacleId += 1;
+    state.spawnedCount += 1;
     state.obstacles.push(obstacle);
 
     if (state.lastObstacleKind === kind) {
@@ -460,6 +641,14 @@ export function stepGame(
       state.lastObstacleKind = kind;
       state.sameKindRun = 1;
     }
+
+    if (state.lastClearance === clearance) {
+      state.sameClearanceRun += 1;
+    } else {
+      state.lastClearance = clearance;
+      state.sameClearanceRun = 1;
+    }
+
     state.lastObstacleWidth = obstacle.width;
     state.spawnTimer = computeSpawnDelay(state.riverSpeed, obstacle.width, randomFn);
   }
@@ -485,11 +674,14 @@ export function stepGame(
     if (checkObstacleCollision(fish, obs)) {
       state.phase = 'gameover';
       state.fish.bonked = true;
+      state.fish.diving = false;
+      state.fish.fastDropping = false;
       state.hitKind = obs.kind;
+      state.hitClearance = obs.clearance;
       state.gameOverCooldown = GAME_CONFIG.gameOverCooldownSeconds;
       state.hitShakeTimer = GAME_CONFIG.hitShakeSeconds;
       spawnSplash(state, fish.x, Math.min(0, fish.y), 18, 1.35, randomFn);
-      spawnBubbles(state, fish.x, 10, 6, randomFn);
+      spawnBubbles(state, fish.x, Math.max(10, fish.y), 6, randomFn);
       events.push(obs.kind === 'log' ? 'hit_log' : 'hit_rock');
       break;
     }
@@ -505,13 +697,14 @@ export function stepGame(
       }
       events.push('score');
 
+      const labelY = obs.clearance === 'dive' ? fish.y - 24 : Math.min(fish.y - 26, -34);
       const isMilestone = state.score > 0 && state.score % 10 === 0;
       if (isMilestone) {
         events.push('milestone');
-        pushLabel(state, fish.x + 12, Math.min(fish.y - 34, -46), `${state.score}!`, true);
-        spawnSparkles(state, fish.x + 10, Math.min(fish.y - 20, -28), randomFn);
+        pushLabel(state, fish.x + 12, labelY - 10, `${state.score}!`, true);
+        spawnSparkles(state, fish.x + 10, labelY + 6, randomFn);
       } else {
-        pushLabel(state, fish.x + 8, Math.min(fish.y - 26, -34), '+1', false);
+        pushLabel(state, fish.x + 8, labelY, '+1', false);
       }
 
       if (state.score > state.bestScore) {

@@ -2,9 +2,13 @@ export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
 export type ObstacleKind = 'log' | 'rock';
 
+export type ObstacleClearance = 'jump' | 'dive';
+
 export interface Obstacle {
   id: number;
   kind: ObstacleKind;
+  clearance: ObstacleClearance;
+  showHint: boolean;
   x: number;
   width: number;
   heightAboveWater: number;
@@ -19,6 +23,12 @@ export interface FishState {
   y: number;
   vy: number;
   inAir: boolean;
+  diving: boolean;
+  diveTimer: number;
+  diveHeld: boolean;
+  diveHoldElapsed: number;
+  diveBufferTimer: number;
+  fastDropping: boolean;
   tailPhase: number;
   pitch: number;
   jumpBufferTimer: number;
@@ -51,6 +61,7 @@ export interface FloatingLabel {
 
 export type GameEvent =
   | 'jump'
+  | 'dive'
   | 'land'
   | 'score'
   | 'milestone'
@@ -71,11 +82,15 @@ export interface GameState {
   gameOverCooldown: number;
   hitShakeTimer: number;
   hitKind: ObstacleKind | null;
+  hitClearance: ObstacleClearance | null;
   nextObstacleId: number;
   spawnTimer: number;
   lastObstacleKind: ObstacleKind | null;
   lastObstacleWidth: number;
   sameKindRun: number;
+  lastClearance: ObstacleClearance | null;
+  sameClearanceRun: number;
+  spawnedCount: number;
   newBestAchieved: boolean;
   fish: FishState;
   obstacles: Obstacle[];

@@ -8,19 +8,28 @@ export interface Camera {
   waterScreenY: number;
 }
 
+export interface SwipeCue {
+  x: number;
+  y: number;
+  action: 'jump' | 'dive';
+  age: number;
+  duration: number;
+}
+
 export interface RenderOptions {
   reducedMotion: boolean;
+  swipeCue?: SwipeCue | null;
 }
 
 export function computeCamera(width: number, height: number): Camera {
   const safeW = Math.max(1, width);
   const safeH = Math.max(1, height);
-  const scale = Math.min(safeW / 560, safeH / 420);
+  const scale = Math.min(safeW / 580, safeH / 460);
   const worldWidth = safeW / scale;
   const worldHeight = safeH / scale;
-  const minWater = 200 * scale;
-  const maxWater = Math.max(minWater, safeH - 110 * scale);
-  const rawWater = safeH * 0.62;
+  const minWater = 195 * scale;
+  const maxWater = Math.max(minWater, safeH - 155 * scale);
+  const rawWater = safeH * 0.54;
   const waterScreenY = Math.min(maxWater, Math.max(minWater, rawWater));
 
   return { scale, worldWidth, worldHeight, waterScreenY };
@@ -132,11 +141,9 @@ function drawSkyAndScenery(
     const baseY = -12;
     const tx = x + ((idx * 31) % 24);
 
-    // Trunk
     ctx.fillStyle = '#6c4d35';
     ctx.fillRect(tx - 2.5, baseY - trunkH, 5, trunkH + 4);
 
-    // Two-tier stylized pine
     ctx.fillStyle = idx % 2 === 0 ? '#3e6e4e' : '#356046';
     ctx.beginPath();
     ctx.moveTo(tx, baseY - trunkH - h);
@@ -177,24 +184,24 @@ function drawRiverBody(
   state: GameState,
   cam: Camera,
   options: RenderOptions,
+  waterDepth: number,
 ): void {
-  const { worldWidth, worldHeight, waterScreenY, scale } = cam;
-  const waterDepth = Math.max(120, worldHeight - waterScreenY / scale + 16);
+  const { worldWidth } = cam;
   const scrollDist = options.reducedMotion ? state.distance * 0.25 : state.distance;
 
-  // Main turquoise-to-deep-teal river gradient
+  // Main turquoise-to-deep-teal river gradient (bright open dive lane mid-depth)
   const riverGrad = ctx.createLinearGradient(0, 0, 0, waterDepth);
   riverGrad.addColorStop(0, '#2ea4ae');
-  riverGrad.addColorStop(0.28, '#1e8191');
-  riverGrad.addColorStop(0.75, '#135769');
-  riverGrad.addColorStop(1, '#0e3c4c');
+  riverGrad.addColorStop(0.32, '#1f8798');
+  riverGrad.addColorStop(0.75, '#13596b');
+  riverGrad.addColorStop(1, '#0d3948');
   ctx.fillStyle = riverGrad;
   ctx.fillRect(-10, -2, worldWidth + 20, waterDepth + 14);
 
   // Soft diagonal underwater sun shafts fading smoothly into the depths
   ctx.save();
-  const rayGrad = ctx.createLinearGradient(0, 0, 0, waterDepth * 0.88);
-  rayGrad.addColorStop(0, 'rgba(218, 249, 252, 0.14)');
+  const rayGrad = ctx.createLinearGradient(0, 0, 0, waterDepth * 0.9);
+  rayGrad.addColorStop(0, 'rgba(218, 249, 252, 0.15)');
   rayGrad.addColorStop(0.55, 'rgba(218, 249, 252, 0.06)');
   rayGrad.addColorStop(1, 'rgba(218, 249, 252, 0)');
   ctx.fillStyle = rayGrad;
@@ -204,8 +211,8 @@ function drawRiverBody(
     ctx.beginPath();
     ctx.moveTo(x, 0);
     ctx.lineTo(x + 36, 0);
-    ctx.lineTo(x - 16, waterDepth * 0.88);
-    ctx.lineTo(x - 58, waterDepth * 0.88);
+    ctx.lineTo(x - 16, waterDepth * 0.9);
+    ctx.lineTo(x - 58, waterDepth * 0.9);
     ctx.closePath();
     ctx.fill();
   }
@@ -248,9 +255,9 @@ function drawRiverBody(
   const streakWrap = worldWidth + 140;
   const streakRows = [
     { y: 18, speed: 1.0, len: 52, gap: 190, w: 2.2 },
-    { y: 42, speed: 0.88, len: 38, gap: 230, w: 1.8 },
-    { y: 68, speed: 0.76, len: 46, gap: 260, w: 1.6 },
-    { y: 96, speed: 0.64, len: 32, gap: 210, w: 1.4 },
+    { y: 44, speed: 0.88, len: 38, gap: 230, w: 1.8 },
+    { y: 74, speed: 0.78, len: 48, gap: 240, w: 1.7 },
+    { y: 108, speed: 0.68, len: 40, gap: 220, w: 1.5 },
   ];
   for (const row of streakRows) {
     if (row.y > waterDepth - 14) continue;
@@ -276,7 +283,6 @@ function drawWaterSurface(
   const waveSpeed = options.reducedMotion ? 0 : state.elapsed * 5.2;
   const phaseShift = options.reducedMotion ? 0 : state.distance * 0.045;
 
-  // Translucent crest highlight ribbon
   ctx.beginPath();
   ctx.moveTo(-10, 6);
   for (let x = -10; x <= worldWidth + 20; x += 18) {
@@ -289,7 +295,6 @@ function drawWaterSurface(
   ctx.fillStyle = 'rgba(210, 248, 252, 0.34)';
   ctx.fill();
 
-  // Crisp bright waterline edge
   ctx.beginPath();
   for (let x = -10; x <= worldWidth + 20; x += 16) {
     const wy = Math.sin(x * 0.05 + phaseShift + waveSpeed) * 2.6;
@@ -304,13 +309,129 @@ function drawWaterSurface(
   ctx.stroke();
 }
 
-function drawLog(ctx: CanvasRenderingContext2D, obs: Obstacle, elapsed: number): void {
-  const bob = Math.sin(elapsed * 3.8 + obs.bobPhase) * 2.2;
+function drawSingleLogCylinder(
+  ctx: CanvasRenderingContext2D,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  hasMoss: boolean,
+  hasTwig: boolean,
+): void {
+  ctx.beginPath();
+  ctx.roundRect(left, top, width, height, height * 0.45);
+  const barkGrad = ctx.createLinearGradient(0, top, 0, top + height);
+  barkGrad.addColorStop(0, '#a66b3c');
+  barkGrad.addColorStop(0.32, '#844e29');
+  barkGrad.addColorStop(0.7, '#5c341a');
+  barkGrad.addColorStop(1, '#3b2113');
+  ctx.fillStyle = barkGrad;
+  ctx.fill();
+
+  ctx.strokeStyle = '#3f2414';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Bark grain lines
+  ctx.strokeStyle = 'rgba(58, 30, 14, 0.48)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(left + 16, top + height * 0.32);
+  ctx.lineTo(left + width - 12, top + height * 0.32);
+  ctx.moveTo(left + 12, top + height * 0.62);
+  ctx.lineTo(left + width - 18, top + height * 0.62);
+  ctx.stroke();
+
+  // Sunlit ridge along top
+  ctx.strokeStyle = 'rgba(241, 198, 148, 0.45)';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(left + 14, top + 4);
+  ctx.lineTo(left + width - 14, top + 4);
+  ctx.stroke();
+
+  // Cut end-grain face on upstream end
+  const endRx = Math.min(12, height * 0.25);
+  const endRy = height * 0.43;
+  const endX = left + endRx + 1;
+  const endY = top + height * 0.5;
+  ctx.fillStyle = '#e1bd8b';
+  ctx.beginPath();
+  ctx.ellipse(endX, endY, endRx, endRy, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#5c341a';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(136, 86, 48, 0.58)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.ellipse(endX, endY, endRx * 0.56, endRy * 0.56, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(endX, endY, 1.6, 0, Math.PI * 2);
+  ctx.fillStyle = '#8d552c';
+  ctx.fill();
+
+  const centerX = left + width / 2;
+  if (hasMoss) {
+    ctx.fillStyle = '#5e9651';
+    ctx.beginPath();
+    ctx.ellipse(centerX + 4, top + 2, 13, 4.5, 0, Math.PI, Math.PI * 2);
+    ctx.fill();
+  }
+  if (hasTwig) {
+    ctx.strokeStyle = '#6c4223';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(centerX + 8, top + 3);
+    ctx.lineTo(centerX + 16, top - 12);
+    ctx.stroke();
+    ctx.fillStyle = '#6cb057';
+    ctx.beginPath();
+    ctx.ellipse(centerX + 21, top - 13, 7, 3.5, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawJumpLog(
+  ctx: CanvasRenderingContext2D,
+  obs: Obstacle,
+  elapsed: number,
+  waterDepth: number,
+): void {
+  const bob = Math.sin(elapsed * 3.4 + obs.bobPhase) * 1.4;
   const left = obs.x - obs.width / 2;
   const top = -obs.heightAboveWater + bob;
-  const totalH = obs.heightAboveWater + obs.depthBelowWater;
+  const logH = obs.heightAboveWater + 22;
 
   ctx.save();
+
+  // Submerged river stump/roots wall clearly blocking the underwater lane
+  const pillarGrad = ctx.createLinearGradient(left, 6, left + obs.width, waterDepth + 8);
+  pillarGrad.addColorStop(0, '#4d3320');
+  pillarGrad.addColorStop(0.5, '#2d3735');
+  pillarGrad.addColorStop(1, '#102a30');
+  ctx.fillStyle = pillarGrad;
+  ctx.beginPath();
+  ctx.moveTo(left + 6, 6);
+  ctx.lineTo(left + obs.width - 6, 6);
+  ctx.lineTo(left + obs.width - 2, waterDepth + 12);
+  ctx.lineTo(left + 2, waterDepth + 12);
+  ctx.closePath();
+  ctx.fill();
+
+  // Vertical submerged snag lines so the blocked lane reads clearly
+  ctx.strokeStyle = 'rgba(20, 44, 48, 0.55)';
+  ctx.lineWidth = 3;
+  for (let i = 1; i <= 3; i += 1) {
+    const sx = left + (obs.width * i) / 4;
+    ctx.beginPath();
+    ctx.moveTo(sx, 14);
+    ctx.quadraticCurveTo(sx + (i % 2 === 0 ? 5 : -5), waterDepth * 0.5, sx, waterDepth + 10);
+    ctx.stroke();
+  }
 
   // Trailing water wake behind the log
   ctx.fillStyle = 'rgba(232, 252, 255, 0.45)';
@@ -318,85 +439,10 @@ function drawLog(ctx: CanvasRenderingContext2D, obs: Obstacle, elapsed: number):
   ctx.ellipse(obs.x + obs.width * 0.48, 2, 16, 4.5, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Submerged lower wood shadow
-  ctx.beginPath();
-  ctx.roundRect(left, top, obs.width, totalH, totalH * 0.46);
-  const barkGrad = ctx.createLinearGradient(0, top, 0, top + totalH);
-  barkGrad.addColorStop(0, '#a66b3c');
-  barkGrad.addColorStop(0.32, '#844e29');
-  barkGrad.addColorStop(0.68, '#5c341a');
-  barkGrad.addColorStop(1, '#3b2113');
-  ctx.fillStyle = barkGrad;
-  ctx.fill();
+  // Main cedar log resting at the waterline
+  drawSingleLogCylinder(ctx, left, top, obs.width, logH, obs.variant === 0, obs.variant === 1);
 
-  // Outline for crisp storybook silhouette
-  ctx.strokeStyle = '#3f2414';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  // Subtle bark grain lines
-  ctx.strokeStyle = 'rgba(58, 30, 14, 0.5)';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(left + 18, top + totalH * 0.28);
-  ctx.lineTo(left + obs.width - 14, top + totalH * 0.28);
-  ctx.moveTo(left + 12, top + totalH * 0.5);
-  ctx.lineTo(left + obs.width - 20, top + totalH * 0.5);
-  ctx.stroke();
-
-  // Sunlit highlight ridge along top
-  ctx.strokeStyle = 'rgba(241, 198, 148, 0.48)';
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  ctx.moveTo(left + 16, top + 4.5);
-  ctx.lineTo(left + obs.width - 16, top + 4.5);
-  ctx.stroke();
-
-  // Cut end-grain face on the upstream (left) end
-  const endRx = totalH * 0.24;
-  const endRy = totalH * 0.44;
-  const endX = left + endRx + 1;
-  const endY = top + totalH * 0.5;
-  ctx.fillStyle = '#e1bd8b';
-  ctx.beginPath();
-  ctx.ellipse(endX, endY, endRx, endRy, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#5c341a';
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-
-  // Growth rings
-  ctx.strokeStyle = 'rgba(136, 86, 48, 0.58)';
-  ctx.lineWidth = 1.1;
-  ctx.beginPath();
-  ctx.ellipse(endX, endY, endRx * 0.58, endRy * 0.58, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(endX, endY, 1.8, 0, Math.PI * 2);
-  ctx.fillStyle = '#8d552c';
-  ctx.fill();
-
-  // Moss patch or little sprouting twig on top
-  if (obs.variant === 0) {
-    ctx.fillStyle = '#5e9651';
-    ctx.beginPath();
-    ctx.ellipse(obs.x + 6, top + 2, 12, 4.5, 0, Math.PI, Math.PI * 2);
-    ctx.fill();
-  } else {
-    ctx.strokeStyle = '#6c4223';
-    ctx.lineWidth = 3;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(obs.x + 8, top + 3);
-    ctx.lineTo(obs.x + 15, top - 11);
-    ctx.stroke();
-    ctx.fillStyle = '#6cb057';
-    ctx.beginPath();
-    ctx.ellipse(obs.x + 20, top - 12, 7, 3.5, -0.4, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Waterline foam wrap across front of log
+  // Waterline foam wrap across front
   ctx.strokeStyle = 'rgba(244, 253, 255, 0.85)';
   ctx.lineWidth = 2.6;
   ctx.beginPath();
@@ -407,50 +453,53 @@ function drawLog(ctx: CanvasRenderingContext2D, obs: Obstacle, elapsed: number):
   ctx.restore();
 }
 
-function drawRock(ctx: CanvasRenderingContext2D, obs: Obstacle, elapsed: number): void {
+function drawJumpRock(
+  ctx: CanvasRenderingContext2D,
+  obs: Obstacle,
+  elapsed: number,
+  waterDepth: number,
+): void {
   const halfW = obs.width / 2;
   const topY = -obs.heightAboveWater;
-  const bottomY = obs.depthBelowWater;
+  const bottomY = waterDepth + 12;
 
   ctx.save();
 
-  // Sculpted boulder silhouette with softly rounded submerged base
+  // Tall rooted boulder running solidly from crest down to the riverbed
   ctx.beginPath();
   if (obs.variant === 0) {
-    ctx.moveTo(obs.x - halfW * 0.86, bottomY - 4);
+    ctx.moveTo(obs.x - halfW * 1.12, bottomY);
     ctx.lineTo(obs.x - halfW * 1.04, -obs.heightAboveWater * 0.25);
     ctx.lineTo(obs.x - halfW * 0.62, topY + 6);
     ctx.lineTo(obs.x - halfW * 0.08, topY);
     ctx.lineTo(obs.x + halfW * 0.68, topY + 9);
     ctx.lineTo(obs.x + halfW * 1.02, -obs.heightAboveWater * 0.22);
-    ctx.lineTo(obs.x + halfW * 0.84, bottomY - 4);
-    ctx.quadraticCurveTo(obs.x, bottomY + 12, obs.x - halfW * 0.86, bottomY - 4);
+    ctx.lineTo(obs.x + halfW * 1.14, bottomY);
   } else {
-    ctx.moveTo(obs.x - halfW * 0.88, bottomY - 4);
+    ctx.moveTo(obs.x - halfW * 1.1, bottomY);
     ctx.lineTo(obs.x - halfW * 1.02, -obs.heightAboveWater * 0.36);
-    ctx.lineTo(obs.x - halfW * 0.56, topY + 12);
+    ctx.lineTo(obs.x - halfW * 0.56, topY + 11);
     ctx.lineTo(obs.x + halfW * 0.05, topY);
-    ctx.lineTo(obs.x + halfW * 0.58, topY + 14);
-    ctx.lineTo(obs.x + halfW * 1.05, -obs.heightAboveWater * 0.28);
-    ctx.lineTo(obs.x + halfW * 0.86, bottomY - 4);
-    ctx.quadraticCurveTo(obs.x, bottomY + 14, obs.x - halfW * 0.88, bottomY - 4);
+    ctx.lineTo(obs.x + halfW * 0.58, topY + 12);
+    ctx.lineTo(obs.x + halfW * 1.04, -obs.heightAboveWater * 0.28);
+    ctx.lineTo(obs.x + halfW * 1.16, bottomY);
   }
   ctx.closePath();
 
-  const rockGrad = ctx.createLinearGradient(obs.x - halfW, topY, obs.x + halfW, bottomY + 8);
+  const rockGrad = ctx.createLinearGradient(obs.x - halfW, topY, obs.x + halfW, bottomY);
   rockGrad.addColorStop(0, '#8d999e');
-  rockGrad.addColorStop(0.45, '#68747a');
-  rockGrad.addColorStop(0.75, '#3b5761');
-  rockGrad.addColorStop(1, 'rgba(26, 86, 98, 0.55)');
+  rockGrad.addColorStop(0.28, '#68747a');
+  rockGrad.addColorStop(0.58, '#2d4d57');
+  rockGrad.addColorStop(1, '#122f3a');
   ctx.fillStyle = rockGrad;
   ctx.fill();
 
-  ctx.strokeStyle = 'rgba(38, 52, 58, 0.72)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(30, 44, 50, 0.78)';
+  ctx.lineWidth = 2.1;
   ctx.lineJoin = 'round';
   ctx.stroke();
 
-  // Sunlit highlight facet
+  // Sunlit highlight facet above water
   ctx.fillStyle = 'rgba(220, 232, 236, 0.34)';
   ctx.beginPath();
   ctx.moveTo(obs.x - halfW * 0.56, topY + 11);
@@ -461,7 +510,7 @@ function drawRock(ctx: CanvasRenderingContext2D, obs: Obstacle, elapsed: number)
   ctx.fill();
 
   // Dark crag facet for depth
-  ctx.fillStyle = 'rgba(34, 46, 52, 0.28)';
+  ctx.fillStyle = 'rgba(24, 38, 44, 0.3)';
   ctx.beginPath();
   ctx.moveTo(obs.x + halfW * 0.14, topY + 8);
   ctx.lineTo(obs.x + halfW * 0.68, topY + 13);
@@ -495,10 +544,205 @@ function drawRock(ctx: CanvasRenderingContext2D, obs: Obstacle, elapsed: number)
   ctx.restore();
 }
 
+function drawDiveLogjam(
+  ctx: CanvasRenderingContext2D,
+  obs: Obstacle,
+  elapsed: number,
+): void {
+  const bob = Math.sin(elapsed * 3.1 + obs.bobPhase) * 1.8;
+  const left = obs.x - obs.width / 2;
+  const bottomY = obs.depthBelowWater + bob;
+
+  ctx.save();
+
+  // Subtle shadow cast onto the open water channel beneath the floating logjam
+  const shadeGrad = ctx.createLinearGradient(0, bottomY - 2, 0, bottomY + 34);
+  shadeGrad.addColorStop(0, 'rgba(10, 44, 56, 0.34)');
+  shadeGrad.addColorStop(1, 'rgba(10, 44, 56, 0)');
+  ctx.fillStyle = shadeGrad;
+  ctx.fillRect(left + 4, bottomY - 2, obs.width - 8, 36);
+
+  // Upright driftwood stakes/trunks soaring high above jump apex to clearly signal "dive under!"
+  ctx.fillStyle = '#5c381f';
+  ctx.strokeStyle = '#361f10';
+  ctx.lineWidth = 1.8;
+  const stakeOffsets = [-0.28, 0.08, 0.3];
+  stakeOffsets.forEach((frac, idx) => {
+    const sx = obs.x + obs.width * frac;
+    const h = idx === 1 ? 156 : 132 + idx * 8;
+    ctx.beginPath();
+    ctx.roundRect(sx - 6, -h + bob, 12, h + 10, 5);
+    ctx.fill();
+    ctx.stroke();
+  });
+
+  // Leafy branch tufts high up for playful storybook feel
+  ctx.fillStyle = '#589b4e';
+  ctx.beginPath();
+  ctx.ellipse(obs.x - obs.width * 0.28, -138 + bob, 16, 8, -0.25, 0, Math.PI * 2);
+  ctx.ellipse(obs.x + obs.width * 0.14, -158 + bob, 20, 9.5, 0.18, 0, Math.PI * 2);
+  ctx.ellipse(obs.x + obs.width * 0.34, -142 + bob, 14, 7, 0.32, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Stacked horizontal cedar logs floating shallowly at the waterline (y up to 36)
+  drawSingleLogCylinder(ctx, left + 6, -124 + bob, obs.width - 12, 34, true, false);
+  drawSingleLogCylinder(ctx, left + 2, -88 + bob, obs.width - 4, 38, false, true);
+  drawSingleLogCylinder(ctx, left - 2, -48 + bob, obs.width + 4, 40, true, false);
+  drawSingleLogCylinder(ctx, left, bottomY - 40, obs.width, 40, false, false);
+
+  // Soft green moss along bottom rim & open-water hint shimmer
+  ctx.strokeStyle = 'rgba(220, 250, 255, 0.72)';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(left - 6, 1);
+  ctx.quadraticCurveTo(obs.x, 4, left + obs.width + 6, 0.5);
+  ctx.stroke();
+
+  // Gentle downward chevron sheen right below bottom showing clear swim path
+  const shimmer = 0.5 + 0.3 * Math.sin(elapsed * 5 + obs.id);
+  ctx.strokeStyle = `rgba(218, 252, 255, ${shimmer})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(left + 12, bottomY + 5);
+  ctx.lineTo(left + obs.width - 12, bottomY + 5);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawDiveOverhangRock(
+  ctx: CanvasRenderingContext2D,
+  obs: Obstacle,
+  elapsed: number,
+): void {
+  const halfW = obs.width / 2;
+  const topY = -obs.heightAboveWater;
+  const bottomY = obs.depthBelowWater;
+
+  ctx.save();
+
+  // Soft shadow cast into the clear open water below the overhang
+  const shadeGrad = ctx.createLinearGradient(0, bottomY - 2, 0, bottomY + 34);
+  shadeGrad.addColorStop(0, 'rgba(10, 44, 56, 0.36)');
+  shadeGrad.addColorStop(1, 'rgba(10, 44, 56, 0)');
+  ctx.fillStyle = shadeGrad;
+  ctx.fillRect(obs.x - halfW + 4, bottomY - 2, obs.width - 8, 36);
+
+  // Towering cliff rock arch hovering with a clearly open underside at y = 36
+  ctx.beginPath();
+  ctx.moveTo(obs.x - halfW * 1.02, bottomY - 6);
+  ctx.quadraticCurveTo(obs.x, bottomY + 4, obs.x + halfW * 1.02, bottomY - 6);
+  ctx.lineTo(obs.x + halfW * 1.08, -36);
+  ctx.lineTo(obs.x + halfW * 0.9, -112);
+  ctx.lineTo(obs.x + halfW * 0.58, topY);
+  ctx.lineTo(obs.x - halfW * 0.52, topY + 4);
+  ctx.lineTo(obs.x - halfW * 0.94, -108);
+  ctx.lineTo(obs.x - halfW * 1.08, -34);
+  ctx.closePath();
+
+  const rockGrad = ctx.createLinearGradient(obs.x - halfW, topY, obs.x + halfW, bottomY);
+  rockGrad.addColorStop(0, '#96a2a7');
+  rockGrad.addColorStop(0.45, '#6b777d');
+  rockGrad.addColorStop(0.8, '#465860');
+  rockGrad.addColorStop(1, '#2b444f');
+  ctx.fillStyle = rockGrad;
+  ctx.fill();
+
+  ctx.strokeStyle = '#2d373d';
+  ctx.lineWidth = 2.2;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  // Sunlit cliff facets
+  ctx.fillStyle = 'rgba(226, 236, 240, 0.32)';
+  ctx.beginPath();
+  ctx.moveTo(obs.x - halfW * 0.62, topY + 18);
+  ctx.lineTo(obs.x - halfW * 0.08, topY + 10);
+  ctx.lineTo(obs.x + halfW * 0.16, -42);
+  ctx.lineTo(obs.x - halfW * 0.44, -22);
+  ctx.closePath();
+  ctx.fill();
+
+  // Dark crag shadow on right side
+  ctx.fillStyle = 'rgba(28, 38, 44, 0.28)';
+  ctx.beginPath();
+  ctx.moveTo(obs.x + halfW * 0.18, topY + 12);
+  ctx.lineTo(obs.x + halfW * 0.84, -104);
+  ctx.lineTo(obs.x + halfW * 1.02, -16);
+  ctx.lineTo(obs.x + halfW * 0.14, bottomY - 4);
+  ctx.closePath();
+  ctx.fill();
+
+  // Hanging moss & fern tufts along upper crest and mid-ledge
+  ctx.fillStyle = '#5c9350';
+  ctx.beginPath();
+  ctx.ellipse(obs.x - halfW * 0.18, topY + 8, halfW * 0.56, 8, -0.06, Math.PI, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#538a49';
+  ctx.beginPath();
+  ctx.ellipse(obs.x + halfW * 0.22, -68, halfW * 0.34, 6.5, 0.08, 0, Math.PI * 2);
+  ctx.ellipse(obs.x + halfW * 0.44, -64, halfW * 0.2, 5.2, 0.22, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle dripping water droplets showing open air/water gap below
+  const dropCycle = (elapsed * 1.6 + obs.id * 0.37) % 1;
+  ctx.fillStyle = `rgba(218, 250, 255, ${0.75 * (1 - dropCycle)})`;
+  ctx.beginPath();
+  ctx.arc(obs.x - halfW * 0.25, bottomY + 4 + dropCycle * 26, 2.3, 0, Math.PI * 2);
+  ctx.arc(obs.x + halfW * 0.28, bottomY + 2 + ((dropCycle + 0.5) % 1) * 26, 2.1, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Churning whitewater foam at waterline
+  const foamPulse = Math.sin(elapsed * 8.5 + obs.id) * 2.2;
+  ctx.fillStyle = 'rgba(244, 253, 255, 0.85)';
+  ctx.beginPath();
+  ctx.ellipse(obs.x - halfW * 0.78, 1, 11 + foamPulse * 0.4, 4.8, -0.1, 0, Math.PI * 2);
+  ctx.ellipse(obs.x - halfW * 0.2, 3, 10, 3.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawOnboardingHint(
+  ctx: CanvasRenderingContext2D,
+  obs: Obstacle,
+  elapsed: number,
+): void {
+  if (!obs.showHint) {
+    return;
+  }
+
+  const isJump = obs.clearance === 'jump';
+  const text = isJump ? '↑ JUMP' : '↓ DIVE';
+  const bob = Math.sin(elapsed * 6) * 4;
+  const twigClearance = isJump && obs.kind === 'log' && obs.variant === 1 ? 16 : 0;
+  const centerY = isJump ? -obs.heightAboveWater - 28 - twigClearance + bob : 86 + bob;
+
+  ctx.save();
+  ctx.font = '800 13px ui-sans-serif, system-ui, sans-serif';
+  const textW = ctx.measureText(text).width;
+  const pillW = textW + 20;
+  const pillH = 26;
+
+  ctx.fillStyle = isJump ? 'rgba(255, 248, 232, 0.94)' : 'rgba(224, 249, 252, 0.94)';
+  ctx.strokeStyle = isJump ? 'rgba(207, 89, 49, 0.75)' : 'rgba(20, 106, 120, 0.78)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(obs.x - pillW / 2, centerY - pillH / 2, pillW, pillH, pillH / 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = isJump ? '#a53f1e' : '#104f5c';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, obs.x, centerY + 0.5);
+  ctx.restore();
+}
+
 function drawFish(ctx: CanvasRenderingContext2D, state: GameState): void {
   const fish = state.fish;
 
-  // Cast a soft shadow onto the water surface when leaping so jump height reads clearly
+  // Soft shadow onto waterline while airborne so height reads clearly
   if (fish.y < 4) {
     const heightAbove = Math.max(0, -fish.y);
     const factor = Math.max(0.28, 1 - heightAbove / 170);
@@ -510,6 +754,21 @@ function drawFish(ctx: CanvasRenderingContext2D, state: GameState): void {
     ctx.restore();
   }
 
+  // Sleek translucent streamline arcs when diving underwater
+  if (fish.diving) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(218, 252, 255, 0.58)';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(fish.x - 16, fish.y - 11);
+    ctx.lineTo(fish.x - 56, fish.y - 13);
+    ctx.moveTo(fish.x - 20, fish.y + 10);
+    ctx.lineTo(fish.x - 62, fish.y + 12);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.save();
   ctx.translate(fish.x, fish.y);
   ctx.rotate(fish.pitch);
@@ -518,7 +777,7 @@ function drawFish(ctx: CanvasRenderingContext2D, state: GameState): void {
   const scaleY = 1 - fish.scaleSquash * 0.35;
   ctx.scale(scaleX, scaleY);
 
-  const wag = Math.sin(fish.tailPhase) * (fish.inAir ? 5.5 : 4.2);
+  const wag = Math.sin(fish.tailPhase) * (fish.inAir ? 5.5 : fish.diving ? 6.2 : 4.2);
 
   // Forked tail fin
   ctx.fillStyle = '#e86832';
@@ -544,7 +803,7 @@ function drawFish(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.fill();
   ctx.stroke();
 
-  // Main fish body (warm golden-tangerine & coral gradient)
+  // Main fish body
   const bodyGrad = ctx.createLinearGradient(0, -16, 0, 16);
   bodyGrad.addColorStop(0, '#f06932');
   bodyGrad.addColorStop(0.5, '#ff9c42');
@@ -563,7 +822,7 @@ function drawFish(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.ellipse(4, 5.5, 17, 6.2, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Subtle decorative scale arcs
+  // Decorative scale arcs
   ctx.strokeStyle = 'rgba(196, 78, 28, 0.34)';
   ctx.lineWidth = 1.2;
   for (let row = 0; row < 2; row += 1) {
@@ -583,7 +842,7 @@ function drawFish(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.arc(12, 0, 8, Math.PI * 0.62, Math.PI * 1.38);
   ctx.stroke();
 
-  // Fluttering side pectoral fin
+  // Fluttering pectoral fin
   const finFlutter = Math.sin(fish.tailPhase * 1.1) * 0.25;
   ctx.save();
   ctx.translate(4, 4);
@@ -597,7 +856,7 @@ function drawFish(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.stroke();
   ctx.restore();
 
-  // Cheerful mouth curve
+  // Mouth
   ctx.strokeStyle = '#6d2610';
   ctx.lineWidth = 1.6;
   ctx.beginPath();
@@ -613,7 +872,7 @@ function drawFish(ctx: CanvasRenderingContext2D, state: GameState): void {
   const eyeY = -3.8;
   ctx.fillStyle = '#fffaf2';
   ctx.beginPath();
-  ctx.arc(eyeX, eyeY, fish.inAir ? 5.2 : 4.7, 0, Math.PI * 2);
+  ctx.arc(eyeX, eyeY, fish.inAir || fish.diving ? 5.1 : 4.7, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = '#5a200e';
   ctx.lineWidth = 1.3;
@@ -631,11 +890,11 @@ function drawFish(ctx: CanvasRenderingContext2D, state: GameState): void {
   } else {
     ctx.fillStyle = '#22211f';
     ctx.beginPath();
-    ctx.arc(eyeX + 1.2, eyeY - 0.3, 2.4, 0, Math.PI * 2);
+    ctx.arc(eyeX + 1.2, eyeY + (fish.diving ? 0.5 : -0.3), 2.4, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(eyeX + 2, eyeY - 1.2, 0.9, 0, Math.PI * 2);
+    ctx.arc(eyeX + 2, eyeY + (fish.diving ? -0.4 : -1.2), 0.9, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -708,6 +967,35 @@ function drawFloatingLabels(ctx: CanvasRenderingContext2D, state: GameState): vo
   ctx.restore();
 }
 
+function drawSwipeCue(ctx: CanvasRenderingContext2D, cue: SwipeCue): void {
+  const progress = Math.min(1, cue.age / cue.duration);
+  const alpha = (1 - progress) * 0.85;
+  const dir = cue.action === 'jump' ? -1 : 1;
+  const radius = 14 + progress * 22;
+  const offsetY = dir * progress * 16;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = cue.action === 'jump' ? '#fff7e0' : '#d8fbff';
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  ctx.beginPath();
+  ctx.arc(cue.x, cue.y, radius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Delicate directional chevron inside the ripple
+  const cy = cue.y + offsetY;
+  ctx.beginPath();
+  ctx.moveTo(cue.x - 9, cy - dir * 4);
+  ctx.lineTo(cue.x, cy + dir * 5);
+  ctx.lineTo(cue.x + 9, cy - dir * 4);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
 export function renderGame(
   ctx: CanvasRenderingContext2D,
   state: GameState,
@@ -716,10 +1004,10 @@ export function renderGame(
   options: RenderOptions,
 ): void {
   const cam = computeCamera(width, height);
+  const waterDepth = Math.max(150, cam.worldHeight - cam.waterScreenY / cam.scale + 16);
 
   ctx.save();
 
-  // Gentle impact shake on collision (respects reduced motion)
   let shakeX = 0;
   let shakeY = 0;
   if (!options.reducedMotion && state.hitShakeTimer > 0) {
@@ -732,22 +1020,35 @@ export function renderGame(
   ctx.scale(cam.scale, cam.scale);
 
   drawSkyAndScenery(ctx, state, cam, options);
-  drawRiverBody(ctx, state, cam, options);
+  drawRiverBody(ctx, state, cam, options, waterDepth);
 
-  // Draw obstacles behind waterline rim when underwater, then surface highlight
   for (const obs of state.obstacles) {
-    if (obs.kind === 'log') {
-      drawLog(ctx, obs, state.elapsed);
+    if (obs.clearance === 'dive') {
+      if (obs.kind === 'log') {
+        drawDiveLogjam(ctx, obs, state.elapsed);
+      } else {
+        drawDiveOverhangRock(ctx, obs, state.elapsed);
+      }
+    } else if (obs.kind === 'log') {
+      drawJumpLog(ctx, obs, state.elapsed, waterDepth);
     } else {
-      drawRock(ctx, obs, state.elapsed);
+      drawJumpRock(ctx, obs, state.elapsed, waterDepth);
     }
   }
 
-  // Fish draws in front of obstacles when leaping over them
   drawFish(ctx, state);
   drawWaterSurface(ctx, state, cam, options);
+
+  for (const obs of state.obstacles) {
+    drawOnboardingHint(ctx, obs, state.elapsed);
+  }
+
   drawParticles(ctx, state);
   drawFloatingLabels(ctx, state);
 
   ctx.restore();
+
+  if (!options.reducedMotion && options.swipeCue && options.swipeCue.age < options.swipeCue.duration) {
+    drawSwipeCue(ctx, options.swipeCue);
+  }
 }

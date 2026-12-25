@@ -38,6 +38,9 @@ export class SoundEffects {
           case 'jump':
             this.playJump(ctx);
             break;
+          case 'dive':
+            this.playDive(ctx);
+            break;
           case 'land':
             this.playLand(ctx);
             break;
@@ -104,6 +107,28 @@ export class SoundEffects {
     osc.stop(now + 0.15);
 
     this.playSplashBurst(ctx, 1100, 0.09, 0.06);
+  }
+
+  private playDive(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(130, now + 0.17);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(580, now);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.2);
+
+    this.playSplashBurst(ctx, 480, 0.12, 0.065);
   }
 
   private playLand(ctx: AudioContext): void {

@@ -4,7 +4,9 @@ import {
   checkObstacleCollision,
   createGameState,
   createObstacle,
+  releaseDive,
   releaseJump,
+  requestDive,
   requestJump,
   startGame,
   stepGame,
@@ -81,7 +83,6 @@ describe('river fish simulation', () => {
     state.spawnTimer = 100;
 
     requestJump(state);
-    // Step until just before landing
     let landedOnce = false;
     let jumpedTwice = false;
     for (let i = 0; i < 160; i += 1) {
@@ -101,53 +102,170 @@ describe('river fish simulation', () => {
     expect(jumpedTwice).toBe(true);
   });
 
-  it('triggers gameover with hit_log when swimming into a log', () => {
+  it('dives down to diveY, emits dive, and surfaces smoothly afterward', () => {
     const state = createGameState();
     startGame(state);
     state.spawnTimer = 100;
-    state.obstacles.push(createObstacle(1, 'log', GAME_CONFIG.fishX + 90, 0));
+
+    requestDive(state);
+    releaseDive(state);
+
+    let maxY = state.fish.y;
+    const seen = new Set<GameEvent>();
+    for (let i = 0; i < 140; i += 1) {
+      for (const evt of stepGame(state, FIXED_DT, seededRandom(11))) {
+        seen.add(evt);
+      }
+      if (state.fish.y > maxY) maxY = state.fish.y;
+    }
+
+    expect(seen.has('dive')).toBe(true);
+    expect(maxY).toBeGreaterThan(GAME_CONFIG.diveY - 8);
+    expect(state.fish.diving).toBe(false);
+    expect(Math.abs(state.fish.y - GAME_CONFIG.swimY)).toBeLessThanOrEqual(3);
+  });
+
+  it('clears dive-under logjams and overhanging rocks when diving', () => {
+    const state = createGameState(0);
+    startGame(state);
+    state.spawnTimer = 100;
+
+    state.obstacles.push(createObstacle(1, 'log', GAME_CONFIG.fishX + 95, 1, 'dive', false));
+    requestDive(state);
+    for (let i = 0; i < 70; i += 1) {
+      stepGame(state, FIXED_DT, seededRandom(12));
+    }
+
+    expect(state.phase).toBe('playing');
+    expect(state.score).toBe(1);
+    expect(state.clearedLogs).toBe(1);
+
+    state.obstacles.push(createObstacle(2, 'rock', GAME_CONFIG.fishX + 95, 0, 'dive', false));
+    requestDive(state);
+    for (let i = 0; i < 70; i += 1) {
+      stepGame(state, FIXED_DT, seededRandom(13));
+    }
+
+    expect(state.phase).toBe('playing');
+    expect(state.score).toBe(2);
+    expect(state.clearedRocks).toBe(1);
+  });
+
+  it('collides when jumping into a dive-under obstacle or diving into a jump-over obstacle', () => {
+    const jumpIntoOverhang = createGameState();
+    startGame(jumpIntoOverhang);
+    jumpIntoOverhang.spawnTimer = 100;
+    jumpIntoOverhang.obstacles.push(
+      createObstacle(1, 'rock', GAME_CONFIG.fishX + 100, 0, 'dive', false),
+    );
+    requestJump(jumpIntoOverhang);
+    for (let i = 0; i < 60; i += 1) {
+      stepGame(jumpIntoOverhang, FIXED_DT, seededRandom(14));
+      if (jumpIntoOverhang.phase === 'gameover') break;
+    }
+    expect(jumpIntoOverhang.phase).toBe('gameover');
+    expect(jumpIntoOverhang.hitClearance).toBe('dive');
+
+    const diveIntoLog = createGameState();
+    startGame(diveIntoLog);
+    diveIntoLog.spawnTimer = 100;
+    diveIntoLog.obstacles.push(createObstacle(1, 'log', GAME_CONFIG.fishX + 100, 0, 'jump', false));
+    requestDive(diveIntoLog);
+    for (let i = 0; i < 60; i += 1) {
+      stepGame(diveIntoLog, FIXED_DT, seededRandom(15));
+      if (diveIntoLog.phase === 'gameover') break;
+    }
+    expect(diveIntoLog.phase).toBe('gameover');
+    expect(diveIntoLog.hitClearance).toBe('jump');
+  });
+
+  it('jumps dynamically from deep dive depth to reach full apex and clear tall rocks', () => {
+    const state = createGameState();
+    startGame(state);
+    state.spawnTimer = 100;
+
+    requestDive(state);
+    for (let i = 0; i < 20; i += 1) {
+      stepGame(state, FIXED_DT, seededRandom(16));
+    }
+    expect(state.fish.y).toBeGreaterThan(GAME_CONFIG.diveY - 12);
+
+    // Jump straight out of deep dive
+    requestJump(state);
+    let minY = state.fish.y;
+    for (let i = 0; i < 80; i += 1) {
+      stepGame(state, FIXED_DT, seededRandom(16));
+      if (state.fish.y < minY) minY = state.fish.y;
+    }
+    expect(minY).toBeLessThan(-115);
+  });
+
+  it('fast-drops from mid-air directly into a dive on splashdown', () => {
+    const state = createGameState();
+    startGame(state);
+    state.spawnTimer = 100;
+
+    requestJump(state);
+    for (let i = 0; i < 12; i += 1) {
+      stepGame(state, FIXED_DT, seededRandom(17));
+    }
+    expect(state.fish.inAir).toBe(true);
+
+    requestDive(state);
+    const seen = new Set<GameEvent>();
+    for (let i = 0; i < 40; i += 1) {
+      for (const evt of stepGame(state, FIXED_DT, seededRandom(17))) {
+        seen.add(evt);
+      }
+      if (seen.has('dive')) break;
+    }
+    expect(seen.has('land')).toBe(true);
+    expect(seen.has('dive')).toBe(true);
+    expect(state.fish.diving).toBe(true);
+  });
+
+  it('triggers gameover with hit_log and hit_rock when swimming straight into obstacles', () => {
+    const logState = createGameState();
+    startGame(logState);
+    logState.spawnTimer = 100;
+    logState.obstacles.push(createObstacle(1, 'log', GAME_CONFIG.fishX + 90, 0, 'jump', false));
 
     let hitLog = false;
     for (let i = 0; i < 60; i += 1) {
-      const events = stepGame(state, FIXED_DT, seededRandom(2));
+      const events = stepGame(logState, FIXED_DT, seededRandom(2));
       if (events.includes('hit_log')) {
         hitLog = true;
         break;
       }
     }
-
     expect(hitLog).toBe(true);
-    expect(state.phase).toBe('gameover');
-    expect(state.fish.bonked).toBe(true);
-  });
+    expect(logState.phase).toBe('gameover');
+    expect(logState.fish.bonked).toBe(true);
 
-  it('triggers gameover with hit_rock when swimming into a rock', () => {
-    const state = createGameState();
-    startGame(state);
-    state.spawnTimer = 100;
-    state.obstacles.push(createObstacle(1, 'rock', GAME_CONFIG.fishX + 90, 1));
+    const rockState = createGameState();
+    startGame(rockState);
+    rockState.spawnTimer = 100;
+    rockState.obstacles.push(createObstacle(1, 'rock', GAME_CONFIG.fishX + 90, 1, 'jump', false));
 
     let hitRock = false;
     for (let i = 0; i < 60; i += 1) {
-      const events = stepGame(state, FIXED_DT, seededRandom(3));
+      const events = stepGame(rockState, FIXED_DT, seededRandom(3));
       if (events.includes('hit_rock')) {
         hitRock = true;
         break;
       }
     }
-
     expect(hitRock).toBe(true);
-    expect(state.phase).toBe('gameover');
-    expect(state.fish.bonked).toBe(true);
+    expect(rockState.phase).toBe('gameover');
+    expect(rockState.fish.bonked).toBe(true);
   });
 
-  it('awards score and updates bestScore when jumping cleanly over logs and rocks', () => {
+  it('awards score and updates bestScore when jumping cleanly over jump-obstacles', () => {
     const state = createGameState(1);
     startGame(state);
     state.spawnTimer = 100;
 
-    // Clear a log first
-    state.obstacles.push(createObstacle(1, 'log', GAME_CONFIG.fishX + 100, 0));
+    state.obstacles.push(createObstacle(1, 'log', GAME_CONFIG.fishX + 100, 0, 'jump', false));
     requestJump(state);
 
     const events: GameEvent[] = [];
@@ -160,8 +278,7 @@ describe('river fish simulation', () => {
     expect(state.clearedLogs).toBe(1);
     expect(state.clearedRocks).toBe(0);
 
-    // Clear a tall rock second to trigger new_best (1 -> 2)
-    state.obstacles.push(createObstacle(2, 'rock', GAME_CONFIG.fishX + 90, 1));
+    state.obstacles.push(createObstacle(2, 'rock', GAME_CONFIG.fishX + 90, 1, 'jump', false));
     requestJump(state);
     for (let i = 0; i < 90; i += 1) {
       events.push(...stepGame(state, FIXED_DT, seededRandom(6)));
@@ -175,33 +292,36 @@ describe('river fish simulation', () => {
     expect(events).toContain('new_best');
   });
 
-  it('spawns both logs and rocks with fair spacing over 30 seconds', () => {
+  it('spawns a jump hint first, a dive hint second, then mixes logs/rocks and clearances fairly', () => {
     const state = createGameState();
     startGame(state);
     const rng = seededRandom(12345);
-    let sawLog = false;
-    let sawRock = false;
-
+    const spawned: Array<{ id: number; kind: string; clearance: string; showHint: boolean }> = [];
     const seenIds = new Set<number>();
+
     for (let i = 0; i < 60 * 30; i += 1) {
-      // Auto-avoid obstacles so run stays alive to inspect spawn patterns
-      const nearest = state.obstacles.find(
-        (obs) => obs.x + obs.width / 2 > state.fish.x - 10,
-      );
-      if (nearest && nearest.x - nearest.width / 2 - state.fish.x < 95 && !state.fish.inAir) {
-        requestJump(state);
+      const prevObs = state.obstacles.map((o) => ({ id: o.id, x: o.x, width: o.width }));
+      // Auto-clear obstacles so the run continues
+      const nearest = state.obstacles.find((o) => o.x + o.width / 2 > state.fish.x - 10);
+      if (nearest && nearest.x - nearest.width / 2 - state.fish.x < 95) {
+        if (nearest.clearance === 'jump' && !state.fish.inAir) {
+          requestJump(state);
+        } else if (nearest.clearance === 'dive' && !state.fish.diving) {
+          requestDive(state);
+        }
       }
 
-      const prevObs = state.obstacles.map((o) => ({ id: o.id, x: o.x, width: o.width }));
       stepGame(state, FIXED_DT, rng, 760);
 
       for (const obs of state.obstacles) {
         if (!seenIds.has(obs.id)) {
           seenIds.add(obs.id);
-          if (obs.kind === 'log') sawLog = true;
-          if (obs.kind === 'rock') sawRock = true;
-
-          // Ensure newly spawned obstacle leaves a fair horizontal gap from previous rightmost obstacle
+          spawned.push({
+            id: obs.id,
+            kind: obs.kind,
+            clearance: obs.clearance,
+            showHint: obs.showHint,
+          });
           const rightMostPrev = prevObs.reduce(
             (max, p) => Math.max(max, p.x + p.width / 2),
             Number.NEGATIVE_INFINITY,
@@ -213,20 +333,25 @@ describe('river fish simulation', () => {
         }
       }
 
-      // If auto-jump missed, restart only wouldn't make sense — ensure we aren't stuck in gameover
       if (state.phase === 'gameover') {
         startGame(state);
       }
     }
 
-    expect(sawLog).toBe(true);
-    expect(sawRock).toBe(true);
+    expect(spawned[0].clearance).toBe('jump');
+    expect(spawned[0].showHint).toBe(true);
+    expect(spawned[1].clearance).toBe('dive');
+    expect(spawned[1].showHint).toBe(true);
+    expect(spawned.some((s) => s.kind === 'log')).toBe(true);
+    expect(spawned.some((s) => s.kind === 'rock')).toBe(true);
+    expect(spawned.some((s) => s.clearance === 'jump')).toBe(true);
+    expect(spawned.some((s) => s.clearance === 'dive')).toBe(true);
   });
 
   it('freezes elapsed time and obstacle motion while paused', () => {
     const state = createGameState();
     startGame(state);
-    state.obstacles.push(createObstacle(1, 'log', 400, 0));
+    state.obstacles.push(createObstacle(1, 'log', 400, 0, 'jump', false));
     stepGame(state, FIXED_DT, seededRandom(9));
 
     expect(togglePause(state)).toBe(true);
@@ -241,8 +366,7 @@ describe('river fish simulation', () => {
 
   it('uses forgiving inset hitboxes for near-misses', () => {
     const fish = createGameState().fish;
-    const rock = createObstacle(1, 'rock', fish.x, 0);
-    // Position fish right above the visual crest (within inset forgiveness margin)
+    const rock = createObstacle(1, 'rock', fish.x, 0, 'jump', false);
     fish.y = -rock.heightAboveWater - GAME_CONFIG.fishHalfHeight + 5;
     expect(checkObstacleCollision(fish, rock)).toBe(false);
   });
