@@ -3,23 +3,125 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="description" content="Emma's Game — a browser game." />
-    <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f7efe4" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#191d1f" media="(prefers-color-scheme: dark)" />
+    <meta
+      name="description"
+      content="Emma's Game — jump over logs and rocks as a fish swimming upstream in a rushing river."
+    />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#78c3dc" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="apple-touch-icon" href="./icon.svg" />
     <title>Emma's Game</title>
   </head>
   <body>
     <main id="game-shell">
-      <canvas id="game-canvas" aria-label="Emma's Game stage">
+      <canvas id="game-canvas" aria-label="Emma's Game river stage">
         Emma's Game requires a browser with HTML5 canvas support.
       </canvas>
-      <header class="stage-overlay">
-        <h1 class="stage-title">Emma's Game</h1>
-        <p class="stage-status">Ready to build — waiting for your game idea</p>
+
+      <header class="hud-bar" aria-label="Game status and controls">
+        <div class="score-cluster" aria-label="Scoreboard">
+          <div class="score-chip">
+            <span class="score-label">Score</span>
+            <span id="score-value" class="score-value">0</span>
+          </div>
+          <div class="score-chip score-chip-best">
+            <span class="score-label">Best</span>
+            <span id="best-value" class="score-value">0</span>
+          </div>
+        </div>
+
+        <div class="hud-controls">
+          <button id="pause-btn" class="hud-btn" type="button" hidden>
+            <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="6" y="5" width="4" height="14" rx="1.2" fill="currentColor" />
+              <rect x="14" y="5" width="4" height="14" rx="1.2" fill="currentColor" />
+            </svg>
+            <span class="btn-label">Pause</span>
+          </button>
+
+          <button id="mute-btn" class="hud-btn" type="button" aria-label="Mute sound">
+            <svg class="btn-icon icon-sound-on" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M11 5 6 9H3v6h3l5 4V5Z" fill="currentColor" />
+              <path
+                d="M15.5 8.5a5 5 0 0 1 0 7M18.3 5.7a9 9 0 0 1 0 12.6"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+            </svg>
+            <svg class="btn-icon icon-sound-off" viewBox="0 0 24 24" aria-hidden="true" hidden>
+              <path d="M11 5 6 9H3v6h3l5 4V5Z" fill="currentColor" />
+              <path
+                d="m16 9 5 6m0-6-5 6"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+            </svg>
+            <span class="btn-label">Sound</span>
+          </button>
+        </div>
       </header>
+
+      <section id="start-overlay" class="overlay-card" aria-labelledby="title-heading">
+        <h1 id="title-heading" class="overlay-title">Emma's Game</h1>
+        <p class="overlay-subtitle">
+          Swim upstream and leap over drifting logs and mossy river rocks.
+        </p>
+        <p class="overlay-hint">
+          Tap or press <kbd>Space</kbd> / <kbd>↑</kbd> to jump — hold briefly for a higher leap.
+        </p>
+        <button id="play-btn" class="primary-btn" type="button">Play</button>
+      </section>
+
+      <section id="pause-overlay" class="overlay-card" aria-labelledby="pause-heading" hidden>
+        <h2 id="pause-heading" class="overlay-heading">Paused</h2>
+        <p class="overlay-subtitle">Take a breath — the river will wait.</p>
+        <div class="overlay-actions">
+          <button id="resume-btn" class="primary-btn" type="button">Resume</button>
+          <button id="restart-from-pause-btn" class="secondary-btn" type="button">Restart</button>
+        </div>
+      </section>
+
+      <section
+        id="gameover-overlay"
+        class="overlay-card"
+        aria-labelledby="gameover-heading"
+        hidden
+      >
+        <h2 id="gameover-heading" class="overlay-heading">Splash!</h2>
+        <p id="gameover-reason" class="overlay-subtitle">Bonked an obstacle in the river.</p>
+        <p id="new-best-note" class="new-best-note" hidden>New best score!</p>
+        <dl class="summary-grid">
+          <div class="summary-item">
+            <dt>Score</dt>
+            <dd id="final-score">0</dd>
+          </div>
+          <div class="summary-item">
+            <dt>Best</dt>
+            <dd id="final-best">0</dd>
+          </div>
+          <div class="summary-item">
+            <dt>Logs</dt>
+            <dd id="final-logs">0</dd>
+          </div>
+          <div class="summary-item">
+            <dt>Rocks</dt>
+            <dd id="final-rocks">0</dd>
+          </div>
+        </dl>
+        <button id="retry-btn" class="primary-btn" type="button">Play Again</button>
+      </section>
+
+      <div
+        id="sr-announcer"
+        class="visually-hidden"
+        aria-live="polite"
+        aria-atomic="true"
+      ></div>
     </main>
     <script type="module" src="./src/main.ts"></script>
   </body>

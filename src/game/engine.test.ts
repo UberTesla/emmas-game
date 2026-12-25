@@ -1,12 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  GameLoop,
-  MAX_FRAME_DELTA_SECONDS,
-  addStageRipple,
-  advanceIdleStage,
-  clampDelta,
-  createIdleStageState,
-} from './engine';
+import { GameLoop, MAX_FRAME_DELTA_SECONDS, clampDelta } from './engine';
 
 describe('clampDelta', () => {
   it('returns 0 for non-positive or non-finite values', () => {
@@ -19,31 +12,6 @@ describe('clampDelta', () => {
   it('caps large deltas to prevent tab-switch simulation spikes', () => {
     expect(clampDelta(1.5)).toBe(MAX_FRAME_DELTA_SECONDS);
     expect(clampDelta(0.016)).toBeCloseTo(0.016);
-  });
-});
-
-describe('idle stage simulation', () => {
-  it('advances tokens deterministically and clamps large dt', () => {
-    const state = createIdleStageState();
-    const initialX = state.tokens[0].x;
-    const vx = state.tokens[0].vx;
-
-    advanceIdleStage(state, 2.0);
-
-    expect(state.elapsed).toBeCloseTo(MAX_FRAME_DELTA_SECONDS);
-    expect(state.tokens[0].x).toBeCloseTo(initialX + vx * MAX_FRAME_DELTA_SECONDS);
-  });
-
-  it('ages and removes expired pointer ripples', () => {
-    const state = createIdleStageState();
-    addStageRipple(state, 0.5, 0.5);
-    expect(state.ripples).toHaveLength(1);
-
-    for (let i = 0; i < 15; i += 1) {
-      advanceIdleStage(state, 0.1);
-    }
-
-    expect(state.ripples).toHaveLength(0);
   });
 });
 

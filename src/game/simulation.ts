@@ -1,0 +1,533 @@
+import { clampDelta } from './engine';
+import type {
+  FishState,
+  FloatingLabel,
+  GameEvent,
+  GameState,
+  Obstacle,
+  ObstacleKind,
+  Particle,
+} from './types';
+
+export const GAME_CONFIG = {
+  fishX: 135,
+  swimY: 26,
+  fishHalfWidth: 26,
+  fishHalfHeight: 13,
+  gravity: 1220,
+  jumpVelocity: -610,
+  jumpCutMultiplier: 0.78,
+  jumpBufferSeconds: 0.12,
+  baseSpeed: 235,
+  maxSpeed: 430,
+  speedRampPerSecond: 3.2,
+  gameOverCooldownSeconds: 0.4,
+  hitShakeSeconds: 0.25,
+  maxParticles: 90,
+  initialSpawnDelay: 1.05,
+} as const;
+
+function createFishState(): FishState {
+  return {
+    x: GAME_CONFIG.fishX,
+    y: GAME_CONFIG.swimY,
+    vy: 0,
+    inAir: false,
+    tailPhase: 0,
+    pitch: 0,
+    jumpBufferTimer: 0,
+    jumpHeld: false,
+    bonked: false,
+    scaleSquash: 0,
+  };
+}
+
+export function createGameState(bestScore = 0): GameState {
+  return {
+    phase: 'title',
+    elapsed: 0,
+    distance: 0,
+    riverSpeed: GAME_CONFIG.baseSpeed,
+    score: 0,
+    bestScore: Math.max(0, Math.floor(bestScore)),
+    clearedLogs: 0,
+    clearedRocks: 0,
+    streak: 0,
+    gameOverCooldown: 0,
+    hitShakeTimer: 0,
+    hitKind: null,
+    nextObstacleId: 1,
+    spawnTimer: GAME_CONFIG.initialSpawnDelay,
+    lastObstacleKind: null,
+    lastObstacleWidth: 0,
+    sameKindRun: 0,
+    newBestAchieved: false,
+    fish: createFishState(),
+    obstacles: [],
+    particles: [],
+    labels: [],
+  };
+}
+
+export function startGame(state: GameState): void {
+  state.phase = 'playing';
+  state.elapsed = 0;
+  state.distance = 0;
+  state.riverSpeed = GAME_CONFIG.baseSpeed;
+  state.score = 0;
+  state.clearedLogs = 0;
+  state.clearedRocks = 0;
+  state.streak = 0;
+  state.gameOverCooldown = 0;
+  state.hitShakeTimer = 0;
+  state.hitKind = null;
+  state.nextObstacleId = 1;
+  state.spawnTimer = GAME_CONFIG.initialSpawnDelay;
+  state.lastObstacleKind = null;
+  state.lastObstacleWidth = 0;
+  state.sameKindRun = 0;
+  state.newBestAchieved = false;
+  state.fish = createFishState();
+  state.obstacles = [];
+  state.particles = [];
+  state.labels = [];
+}
+
+export function togglePause(state: GameState): boolean {
+  if (state.phase === 'playing') {
+    state.phase = 'paused';
+    state.fish.jumpHeld = false;
+    return true;
+  }
+  if (state.phase === 'paused') {
+    state.phase = 'playing';
+    return true;
+  }
+  return false;
+}
+
+export function requestJump(state: GameState): void {
+  if (state.phase !== 'playing') {
+    return;
+  }
+  state.fish.jumpHeld = true;
+  state.fish.jumpBufferTimer = GAME_CONFIG.jumpBufferSeconds;
+}
+
+export function releaseJump(state: GameState): void {
+  state.fish.jumpHeld = false;
+  if (state.phase === 'playing' && state.fish.inAir && state.fish.vy < -120) {
+    state.fish.vy *= GAME_CONFIG.jumpCutMultiplier;
+  }
+}
+
+export function createObstacle(
+  id: number,
+  kind: ObstacleKind,
+  spawnX: number,
+  variant: 0 | 1,
+): Obstacle {
+  if (kind === 'log') {
+    return {
+      id,
+      kind,
+      x: spawnX,
+      width: variant === 0 ? 72 : 98,
+      heightAboveWater: variant === 0 ? 24 : 28,
+      depthBelowWater: 28,
+      bobPhase: (id * 1.37) % (Math.PI * 2),
+      variant,
+      cleared: false,
+    };
+  }
+
+  return {
+    id,
+    kind,
+    x: spawnX,
+    width: variant === 0 ? 44 : 56,
+    heightAboveWater: variant === 0 ? 46 : 62,
+    depthBelowWater: 24,
+    bobPhase: 0,
+    variant,
+    cleared: false,
+  };
+}
+
+export function checkObstacleCollision(fish: FishState, obstacle: Obstacle): boolean {
+  const fishInsetX = GAME_CONFIG.fishHalfWidth * 0.8;
+  const fishInsetY = GAME_CONFIG.fishHalfHeight * 0.78;
+  const fishLeft = fish.x - fishInsetX;
+  const fishRight = fish.x + fishInsetX;
+  const fishTop = fish.y - fishInsetY;
+  const fishBottom = fish.y + fishInsetY;
+
+  const obsSideInset = obstacle.kind === 'rock' ? 7 : 6;
+  const obsTopInset = obstacle.kind === 'rock' ? 6 : 4;
+  const obsLeft = obstacle.x - obstacle.width / 2 + obsSideInset;
+  const obsRight = obstacle.x + obstacle.width / 2 - obsSideInset;
+  const obsTop = -obstacle.heightAboveWater + obsTopInset;
+  const obsBottom = obstacle.depthBelowWater;
+
+  return (
+    fishRight > obsLeft &&
+    fishLeft < obsRight &&
+    fishBottom > obsTop &&
+    fishTop < obsBottom
+  );
+}
+
+function pushParticle(state: GameState, particle: Particle): void {
+  state.particles.push(particle);
+  if (state.particles.length > GAME_CONFIG.maxParticles) {
+    state.particles.splice(0, state.particles.length - GAME_CONFIG.maxParticles);
+  }
+}
+
+function spawnSplash(
+  state: GameState,
+  x: number,
+  y: number,
+  count: number,
+  power: number,
+  randomFn: () => number,
+): void {
+  for (let i = 0; i < count; i += 1) {
+    const spread = (randomFn() - 0.52) * 190 * power;
+    const upward = -(110 + randomFn() * 210) * power;
+    pushParticle(state, {
+      x: x + (randomFn() - 0.5) * 18,
+      y,
+      vx: spread - state.riverSpeed * 0.16,
+      vy: upward,
+      radius: 2.5 + randomFn() * 3.8,
+      age: 0,
+      duration: 0.42 + randomFn() * 0.28,
+      kind: 'splash',
+    });
+  }
+}
+
+function spawnBubbles(
+  state: GameState,
+  x: number,
+  y: number,
+  count: number,
+  randomFn: () => number,
+): void {
+  for (let i = 0; i < count; i += 1) {
+    pushParticle(state, {
+      x: x + (randomFn() - 0.5) * 18,
+      y: y + randomFn() * 14,
+      vx: -45 - randomFn() * 75,
+      vy: -(24 + randomFn() * 44),
+      radius: 2 + randomFn() * 3.2,
+      age: 0,
+      duration: 0.65 + randomFn() * 0.55,
+      kind: 'bubble',
+    });
+  }
+}
+
+function spawnSparkles(
+  state: GameState,
+  x: number,
+  y: number,
+  randomFn: () => number,
+): void {
+  for (let i = 0; i < 8; i += 1) {
+    const angle = (Math.PI * 2 * i) / 8 + randomFn() * 0.35;
+    const speed = 55 + randomFn() * 65;
+    pushParticle(state, {
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 20,
+      radius: 3 + randomFn() * 2.5,
+      age: 0,
+      duration: 0.55 + randomFn() * 0.25,
+      kind: 'sparkle',
+    });
+  }
+}
+
+function pushLabel(
+  state: GameState,
+  x: number,
+  y: number,
+  text: string,
+  milestone: boolean,
+): void {
+  const label: FloatingLabel = {
+    x,
+    y,
+    text,
+    age: 0,
+    duration: milestone ? 1.15 : 0.78,
+    milestone,
+  };
+  state.labels.push(label);
+  if (state.labels.length > 10) {
+    state.labels.shift();
+  }
+}
+
+function advanceParticlesAndLabels(state: GameState, dt: number): void {
+  for (let i = state.particles.length - 1; i >= 0; i -= 1) {
+    const p = state.particles[i];
+    p.age += dt;
+    if (p.age >= p.duration) {
+      state.particles.splice(i, 1);
+      continue;
+    }
+
+    if (p.kind === 'splash') {
+      p.vy += 680 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+    } else if (p.kind === 'bubble') {
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (p.y < 1) {
+        state.particles.splice(i, 1);
+      }
+    } else if (p.kind === 'foam') {
+      p.x -= state.riverSpeed * 0.8 * dt;
+      p.y += Math.sin(state.elapsed * 8 + i) * 6 * dt;
+    } else {
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 120 * dt;
+    }
+  }
+
+  for (let i = state.labels.length - 1; i >= 0; i -= 1) {
+    const label = state.labels[i];
+    label.age += dt;
+    label.y -= (label.milestone ? 48 : 36) * dt;
+    if (label.age >= label.duration) {
+      state.labels.splice(i, 1);
+    }
+  }
+}
+
+function pickNextObstacleKind(state: GameState, randomFn: () => number): ObstacleKind {
+  if (state.lastObstacleKind === null) {
+    return randomFn() < 0.5 ? 'log' : 'rock';
+  }
+  if (state.sameKindRun >= 2) {
+    return state.lastObstacleKind === 'log' ? 'rock' : 'log';
+  }
+  return randomFn() < 0.5 ? 'log' : 'rock';
+}
+
+function computeSpawnDelay(riverSpeed: number, lastWidth: number, randomFn: () => number): number {
+  const minGapPx = riverSpeed * 1.05 + lastWidth;
+  const minTime = minGapPx / riverSpeed;
+  const extraTime = randomFn() * 0.55;
+  return minTime + extraTime;
+}
+
+function lerp(current: number, target: number, factor: number): number {
+  return current + (target - current) * Math.min(1, Math.max(0, factor));
+}
+
+export function stepGame(
+  state: GameState,
+  rawDt: number,
+  randomFn: () => number = Math.random,
+  spawnEdgeX = 760,
+): GameEvent[] {
+  const events: GameEvent[] = [];
+  const dt = clampDelta(rawDt);
+  if (dt === 0) {
+    return events;
+  }
+
+  if (state.phase === 'paused') {
+    return events;
+  }
+
+  if (state.phase === 'title') {
+    state.elapsed += dt;
+    state.distance += GAME_CONFIG.baseSpeed * 0.6 * dt;
+    state.fish.tailPhase += dt * 9;
+    state.fish.y = GAME_CONFIG.swimY + Math.sin(state.elapsed * 2.8) * 3.5;
+    state.fish.pitch = Math.cos(state.elapsed * 2.8) * 0.05;
+    if (randomFn() < dt * 2.8) {
+      spawnBubbles(state, state.fish.x - 24, state.fish.y + 4, 1, randomFn);
+    }
+    advanceParticlesAndLabels(state, dt);
+    return events;
+  }
+
+  if (state.phase === 'gameover') {
+    state.elapsed += dt;
+    state.gameOverCooldown = Math.max(0, state.gameOverCooldown - dt);
+    state.hitShakeTimer = Math.max(0, state.hitShakeTimer - dt);
+    state.fish.tailPhase += dt * 2.2;
+    state.fish.y = lerp(state.fish.y, GAME_CONFIG.swimY - 8 + Math.sin(state.elapsed * 4.5) * 4, dt * 6);
+    state.fish.pitch = lerp(state.fish.pitch, -0.22 + Math.sin(state.elapsed * 5) * 0.08, dt * 5);
+    state.fish.scaleSquash = lerp(state.fish.scaleSquash, 0, dt * 8);
+    advanceParticlesAndLabels(state, dt);
+    return events;
+  }
+
+  // Playing phase
+  state.elapsed += dt;
+  state.riverSpeed = Math.min(
+    GAME_CONFIG.maxSpeed,
+    GAME_CONFIG.baseSpeed + state.elapsed * GAME_CONFIG.speedRampPerSecond,
+  );
+  state.distance += state.riverSpeed * dt;
+  state.hitShakeTimer = Math.max(0, state.hitShakeTimer - dt);
+
+  const fish = state.fish;
+  fish.tailPhase += dt * (fish.inAir ? 15 : 12 + (state.riverSpeed - GAME_CONFIG.baseSpeed) * 0.025);
+  fish.scaleSquash = lerp(fish.scaleSquash, 0, dt * 10);
+
+  if (fish.jumpBufferTimer > 0) {
+    fish.jumpBufferTimer = Math.max(0, fish.jumpBufferTimer - dt);
+  }
+
+  // Launch jump when buffered and fish is in water
+  if (!fish.inAir && fish.jumpBufferTimer > 0) {
+    fish.inAir = true;
+    fish.vy = GAME_CONFIG.jumpVelocity;
+    fish.jumpBufferTimer = 0;
+    fish.scaleSquash = 0.24;
+    events.push('jump');
+    spawnSplash(state, fish.x + 6, 0, 9, 0.95, randomFn);
+  }
+
+  if (fish.inAir) {
+    const prevY = fish.y;
+    fish.vy += GAME_CONFIG.gravity * dt;
+    fish.y += fish.vy * dt;
+
+    // Tiny spray as fish breaks upward out of the surface
+    if (prevY > 0 && fish.y <= 0) {
+      spawnSplash(state, fish.x, 0, 6, 0.72, randomFn);
+    }
+
+    const targetPitch = Math.max(-0.65, Math.min(0.72, Math.atan2(fish.vy, state.riverSpeed * 0.95)));
+    fish.pitch = lerp(fish.pitch, targetPitch, dt * 14);
+
+    if (fish.y >= GAME_CONFIG.swimY && fish.vy > 0) {
+      fish.y = GAME_CONFIG.swimY;
+      fish.vy = 0;
+      fish.inAir = false;
+      fish.scaleSquash = -0.22;
+      events.push('land');
+      spawnSplash(state, fish.x + 8, 0, 10, 0.85, randomFn);
+      spawnBubbles(state, fish.x, 12, 4, randomFn);
+    }
+  } else {
+    const bob = Math.sin(state.elapsed * 5.2) * 2.5;
+    fish.y = lerp(fish.y, GAME_CONFIG.swimY + bob, dt * 10);
+    fish.pitch = lerp(fish.pitch, Math.cos(state.elapsed * 5.2) * 0.04, dt * 10);
+
+    if (randomFn() < dt * 4.5) {
+      spawnBubbles(state, fish.x - 24, fish.y + 4, 1, randomFn);
+    }
+    if (randomFn() < dt * 6) {
+      pushParticle(state, {
+        x: fish.x - 16,
+        y: 0,
+        vx: -state.riverSpeed * 0.5,
+        vy: 0,
+        radius: 2 + randomFn() * 2.5,
+        age: 0,
+        duration: 0.36 + randomFn() * 0.16,
+        kind: 'foam',
+      });
+    }
+  }
+
+  // Spawn obstacles with fair dynamic spacing
+  state.spawnTimer -= dt;
+  if (state.spawnTimer <= 0) {
+    const kind = pickNextObstacleKind(state, randomFn);
+    const variant: 0 | 1 = randomFn() < 0.5 ? 0 : 1;
+    const spawnX = Math.max(spawnEdgeX, 640) + 80;
+    const obstacle = createObstacle(state.nextObstacleId, kind, spawnX, variant);
+    state.nextObstacleId += 1;
+    state.obstacles.push(obstacle);
+
+    if (state.lastObstacleKind === kind) {
+      state.sameKindRun += 1;
+    } else {
+      state.lastObstacleKind = kind;
+      state.sameKindRun = 1;
+    }
+    state.lastObstacleWidth = obstacle.width;
+    state.spawnTimer = computeSpawnDelay(state.riverSpeed, obstacle.width, randomFn);
+  }
+
+  // Move obstacles, check collisions, and award points for cleared obstacles
+  for (let i = state.obstacles.length - 1; i >= 0; i -= 1) {
+    const obs = state.obstacles[i];
+    obs.x -= state.riverSpeed * dt;
+
+    if (obs.kind === 'rock' && obs.x > -40 && obs.x < spawnEdgeX + 40 && randomFn() < dt * 9) {
+      pushParticle(state, {
+        x: obs.x - obs.width * 0.45,
+        y: -2 - randomFn() * 5,
+        vx: -state.riverSpeed * 0.35 - randomFn() * 35,
+        vy: -(25 + randomFn() * 55),
+        radius: 2 + randomFn() * 2.4,
+        age: 0,
+        duration: 0.3 + randomFn() * 0.18,
+        kind: 'splash',
+      });
+    }
+
+    if (checkObstacleCollision(fish, obs)) {
+      state.phase = 'gameover';
+      state.fish.bonked = true;
+      state.hitKind = obs.kind;
+      state.gameOverCooldown = GAME_CONFIG.gameOverCooldownSeconds;
+      state.hitShakeTimer = GAME_CONFIG.hitShakeSeconds;
+      spawnSplash(state, fish.x, Math.min(0, fish.y), 18, 1.35, randomFn);
+      spawnBubbles(state, fish.x, 10, 6, randomFn);
+      events.push(obs.kind === 'log' ? 'hit_log' : 'hit_rock');
+      break;
+    }
+
+    if (!obs.cleared && obs.x + obs.width / 2 < fish.x - 24) {
+      obs.cleared = true;
+      state.score += 1;
+      state.streak += 1;
+      if (obs.kind === 'log') {
+        state.clearedLogs += 1;
+      } else {
+        state.clearedRocks += 1;
+      }
+      events.push('score');
+
+      const isMilestone = state.score > 0 && state.score % 10 === 0;
+      if (isMilestone) {
+        events.push('milestone');
+        pushLabel(state, fish.x + 12, Math.min(fish.y - 34, -46), `${state.score}!`, true);
+        spawnSparkles(state, fish.x + 10, Math.min(fish.y - 20, -28), randomFn);
+      } else {
+        pushLabel(state, fish.x + 8, Math.min(fish.y - 26, -34), '+1', false);
+      }
+
+      if (state.score > state.bestScore) {
+        state.bestScore = state.score;
+        if (!state.newBestAchieved && state.score > 1) {
+          state.newBestAchieved = true;
+          events.push('new_best');
+        }
+      }
+    }
+
+    if (obs.x + obs.width < -120) {
+      state.obstacles.splice(i, 1);
+    }
+  }
+
+  advanceParticlesAndLabels(state, dt);
+  return events;
+}
