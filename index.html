@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="Emma's Game — a browser game." />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f7efe4" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#191d1f" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="apple-touch-icon" href="./icon.svg" />
+    <title>Emma's Game</title>
+  </head>
+  <body>
+    <main id="game-shell">
+      <canvas id="game-canvas" aria-label="Emma's Game stage">
+        Emma's Game requires a browser with HTML5 canvas support.
+      </canvas>
+      <header class="stage-overlay">
+        <h1 class="stage-title">Emma's Game</h1>
+        <p class="stage-status">Ready to build — waiting for your game idea</p>
+      </header>
+    </main>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

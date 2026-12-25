@@ -1,0 +1,128 @@
+@layer reset, base, theme, components;
+
+@layer reset {
+  :where(html, body, main, section, header, h1, p, button, canvas) {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+}
+
+@layer theme {
+  :root {
+    color-scheme: light dark;
+
+    --surface-bg: #f6efe5;
+    --surface-bg-elevated: rgba(252, 248, 242, 0.78);
+    --surface-edge: rgba(46, 39, 32, 0.14);
+    --ink-primary: #25211d;
+    --ink-muted: #5c5349;
+    --accent-warm: #c95f38;
+    --accent-teal: #247b71;
+    --accent-gold: #c9922c;
+
+    --canvas-bg: #f6efe5;
+    --canvas-vignette: rgba(212, 193, 168, 0.34);
+    --canvas-token-warm: rgba(201, 95, 56, 0.74);
+    --canvas-token-teal: rgba(36, 123, 113, 0.7);
+    --canvas-token-gold: rgba(201, 146, 44, 0.68);
+    --canvas-ripple: rgba(201, 95, 56, 0.48);
+
+    --font-display: ui-serif, Georgia, 'Iowan Old Style', 'Palatino Linotype', serif;
+    --font-body: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+    --space-sm: 0.75rem;
+    --space-md: 1.25rem;
+    --space-lg: 2rem;
+    --radius-lg: 1.25rem;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --surface-bg: #171b1d;
+      --surface-bg-elevated: rgba(28, 34, 37, 0.72);
+      --surface-edge: rgba(235, 226, 214, 0.14);
+      --ink-primary: #f2ebe1;
+      --ink-muted: #b7afa3;
+      --accent-warm: #e07b54;
+      --accent-teal: #4ab0a2;
+      --accent-gold: #e0ad4e;
+
+      --canvas-bg: #171b1d;
+      --canvas-vignette: rgba(11, 14, 15, 0.5);
+      --canvas-token-warm: rgba(224, 123, 84, 0.68);
+      --canvas-token-teal: rgba(74, 176, 162, 0.62);
+      --canvas-token-gold: rgba(224, 173, 78, 0.56);
+      --canvas-ripple: rgba(224, 123, 84, 0.48);
+    }
+  }
+}
+
+@layer base {
+  html,
+  body {
+    block-size: 100dvh;
+    inline-size: 100dvw;
+    overflow: hidden;
+    background-color: var(--surface-bg);
+    color: var(--ink-primary);
+    font-family: var(--font-body);
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+@layer components {
+  #game-shell {
+    position: relative;
+    block-size: 100dvh;
+    inline-size: 100dvw;
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+    background: var(--surface-bg);
+  }
+
+  #game-canvas {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    display: block;
+    touch-action: none;
+    cursor: crosshair;
+  }
+
+  .stage-overlay {
+    position: relative;
+    z-index: 1;
+    pointer-events: none;
+    text-align: center;
+    padding-block: var(--space-md);
+    padding-inline: var(--space-lg);
+    border-radius: var(--radius-lg);
+    corner-shape: squircle;
+    background: var(--surface-bg-elevated);
+    border: 1px solid var(--surface-edge);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.08);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    max-inline-size: min(92dvw, 34rem);
+  }
+
+  .stage-title {
+    font-family: var(--font-display);
+    font-size: clamp(1.75rem, 1.2rem + 2.2vw, 3.25rem);
+    font-weight: 600;
+    line-height: 1.08;
+    letter-spacing: -0.02em;
+    color: var(--ink-primary);
+  }
+
+  .stage-status {
+    margin-block-start: var(--space-sm);
+    font-size: clamp(0.9rem, 0.84rem + 0.3vw, 1.05rem);
+    line-height: 1.45;
+    color: var(--ink-muted);
+    letter-spacing: 0.01em;
+  }
+}
