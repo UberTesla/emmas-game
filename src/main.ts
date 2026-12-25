@@ -1,5 +1,11 @@
 import './style.css';
 import { SoundEffects } from './game/audio';
+import {
+  consumeQueuedPowerUps,
+  createDefaultProfile,
+  sanitizeProfile,
+  type PlayerProfile,
+} from './game/catalog';
 import { GameLoop, resizeCanvasToDisplaySize } from './game/engine';
 import { SwipeGestureTracker } from './game/gestures';
 import { computeCamera, renderGame, type SwipeCue } from './game/renderer';
@@ -11,16 +17,19 @@ import {
   requestJump,
   startGame,
   stepGame,
+  syncCosmeticsAndUpgrades,
   togglePause,
 } from './game/simulation';
 import type { GamePhase } from './game/types';
+import { ShopUI } from './shop-ui';
 
-const BEST_SCORE_KEY = 'emmas-game-best-score';
+const LEGACY_BEST_SCORE_KEY = 'emmas-game-best-score';
+const PROFILE_KEY = 'emmas-game-profile-v1';
 const MUTED_KEY = 'emmas-game-muted';
 
-function loadBestScore(): number {
+function loadLegacyBestScore(): number {
   try {
-    const raw = window.localStorage.getItem(BEST_SCORE_KEY);
+    const raw = window.localStorage.getItem(LEGACY_BEST_SCORE_KEY);
     if (!raw) return 0;
     const parsed = Number.parseInt(raw, 10);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
@@ -29,9 +38,23 @@ function loadBestScore(): number {
   }
 }
 
-function saveBestScore(value: number): void {
+function loadProfile(): PlayerProfile {
+  const legacyBest = loadLegacyBestScore();
   try {
-    window.localStorage.setItem(BEST_SCORE_KEY, String(Math.floor(value)));
+    const raw = window.localStorage.getItem(PROFILE_KEY);
+    if (!raw) {
+      return createDefaultProfile(legacyBest);
+    }
+    return sanitizeProfile(JSON.parse(raw), legacyBest);
+  } catch {
+    return createDefaultProfile(legacyBest);
+  }
+}
+
+function saveProfile(profile: PlayerProfile): void {
+  try {
+    window.localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+    window.localStorage.setItem(LEGACY_BEST_SCORE_KEY, String(Math.floor(profile.bestScore)));
   } catch {
     // Ignore storage quota or privacy-mode errors.
   }
@@ -69,6 +92,9 @@ if (!ctx) {
 
 const scoreValueEl = getEl<HTMLElement>('#score-value');
 const bestValueEl = getEl<HTMLElement>('#best-value');
+const foodValueEl = getEl<HTMLElement>('#food-value');
+const activePowerUpsEl = getEl<HTMLElement>('#active-powerups');
+const hudShopBtn = getEl<HTMLButtonElement>('#hud-shop-btn');
 const pauseBtn = getEl<HTMLButtonElement>('#pause-btn');
 const pauseBtnLabel = getEl<HTMLElement>('#pause-btn .btn-label');
 const muteBtn = getEl<HTMLButtonElement>('#mute-btn');
@@ -82,19 +108,37 @@ const gameOverReasonEl = getEl<HTMLElement>('#gameover-reason');
 const newBestNoteEl = getEl<HTMLElement>('#new-best-note');
 const finalScoreEl = getEl<HTMLElement>('#final-score');
 const finalBestEl = getEl<HTMLElement>('#final-best');
-const finalLogsEl = getEl<HTMLElement>('#final-logs');
-const finalRocksEl = getEl<HTMLElement>('#final-rocks');
+const finalFoodEl = getEl<HTMLElement>('#final-food');
+const finalBankEl = getEl<HTMLElement>('#final-bank');
 const srAnnouncer = getEl<HTMLElement>('#sr-announcer');
 
 const playBtn = getEl<HTMLButtonElement>('#play-btn');
+const startShopBtn = getEl<HTMLButtonElement>('#start-shop-btn');
 const resumeBtn = getEl<HTMLButtonElement>('#resume-btn');
 const restartFromPauseBtn = getEl<HTMLButtonElement>('#restart-from-pause-btn');
 const retryBtn = getEl<HTMLButtonElement>('#retry-btn');
+const gameoverShopBtn = getEl<HTMLButtonElement>('#gameover-shop-btn');
+const shopDialog = getEl<HTMLDialogElement>('#shop-dialog');
 
-const state = createGameState(loadBestScore());
+const profile = loadProfile();
+const state = createGameState(profile);
 const sound = new SoundEffects();
 const gestureTracker = new SwipeGestureTracker();
 sound.setMuted(loadMuted());
+
+const shop = new ShopUI(shopDialog, {
+  getProfile: () => profile,
+  onProfileChanged: (purchased) => {
+    saveProfile(profile);
+    syncCosmeticsAndUpgrades(state, profile);
+    if (purchased) {
+      sound.unlock();
+      sound.handleEvents(['purchase']);
+    }
+    syncUI(true);
+    draw();
+  },
+});
 
 const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 let reducedMotion = reducedMotionQuery.matches;
@@ -107,6 +151,9 @@ let stageSize = resizeCanvasToDisplaySize(canvas, ctx);
 let lastPhase: GamePhase | null = null;
 let lastScore = -1;
 let lastBest = -1;
+let lastFood = -1;
+let lastRunFood = 0;
+let lastPowerUpSummary = '';
 let swipeCue: SwipeCue | null = null;
 let pointerDownDuringGameOver = false;
 
@@ -124,8 +171,8 @@ function spawnSwipeCue(clientX: number, clientY: number, action: 'jump' | 'dive'
 function getGameOverReason(): string {
   if (state.hitClearance === 'dive') {
     return state.hitKind === 'log'
-      ? 'Crashed into a towering logjam — dive under it!'
-      : 'Hit an overhanging rock — dive under it!';
+      ? 'Caught on a low tree bough — dive under it!'
+      : 'Bumped a river rock arch — dive under it!';
   }
   return state.hitKind === 'log'
     ? 'Bonked a river log — jump over it!'
@@ -152,6 +199,47 @@ function syncMuteUI(): void {
   }
 }
 
+function syncActivePowerUpsUI(): void {
+  if (state.phase !== 'playing' && state.phase !== 'paused') {
+    activePowerUpsEl.hidden = true;
+    lastPowerUpSummary = '';
+    return;
+  }
+
+  const parts: Array<{ label: string; cls: string }> = [];
+  if (state.activePowerUps.shieldCharges > 0) {
+    parts.push({
+      label:
+        state.activePowerUps.shieldCharges > 1
+          ? `Shield ×${state.activePowerUps.shieldCharges}`
+          : 'Shield',
+      cls: 'powerup-pill',
+    });
+  }
+  if (state.activePowerUps.magnetTimer > 0) {
+    parts.push({
+      label: `Magnet ${Math.ceil(state.activePowerUps.magnetTimer)}s`,
+      cls: 'powerup-pill is-magnet',
+    });
+  }
+  if (state.activePowerUps.goldenFrenzyTimer > 0) {
+    parts.push({
+      label: `Golden ${Math.ceil(state.activePowerUps.goldenFrenzyTimer)}s`,
+      cls: 'powerup-pill is-gold',
+    });
+  }
+
+  const summary = parts.map((p) => p.label).join('|');
+  if (summary === lastPowerUpSummary) {
+    return;
+  }
+  lastPowerUpSummary = summary;
+  activePowerUpsEl.hidden = parts.length === 0;
+  activePowerUpsEl.innerHTML = parts
+    .map((p) => `<span class="${p.cls}">${p.label}</span>`)
+    .join('');
+}
+
 function syncUI(force = false): void {
   if (force || state.score !== lastScore) {
     lastScore = state.score;
@@ -161,6 +249,13 @@ function syncUI(force = false): void {
     lastBest = state.bestScore;
     bestValueEl.textContent = String(state.bestScore);
   }
+  if (force || profile.food !== lastFood) {
+    lastFood = profile.food;
+    foodValueEl.textContent = String(profile.food);
+  }
+
+  syncActivePowerUpsUI();
+
   if (force || state.phase !== lastPhase) {
     lastPhase = state.phase;
     if (state.phase !== 'playing') {
@@ -175,6 +270,7 @@ function syncUI(force = false): void {
     pauseBtn.hidden = !showPauseBtn;
     pauseBtnLabel.textContent = state.phase === 'paused' ? 'Resume' : 'Pause';
     pauseBtn.setAttribute('aria-label', state.phase === 'paused' ? 'Resume game' : 'Pause game');
+    hudShopBtn.hidden = state.phase === 'playing';
 
     if (state.phase === 'gameover') {
       const reason = getGameOverReason();
@@ -182,15 +278,13 @@ function syncUI(force = false): void {
       newBestNoteEl.hidden = !state.newBestAchieved;
       finalScoreEl.textContent = String(state.score);
       finalBestEl.textContent = String(state.bestScore);
-      finalLogsEl.textContent = String(state.clearedLogs);
-      finalRocksEl.textContent = String(state.clearedRocks);
+      finalFoodEl.textContent = `+${state.runFood}`;
+      finalBankEl.textContent = String(profile.food);
       announce(
-        `${reason} Score ${state.score}. Best ${state.bestScore}.${
-          state.newBestAchieved ? ' New best score!' : ''
-        }`,
+        `${reason} Score ${state.score}. Best ${state.bestScore}. Collected ${state.runFood} fish food.`,
       );
       window.setTimeout(() => {
-        if (state.phase === 'gameover') {
+        if (state.phase === 'gameover' && !shop.isOpen()) {
           retryBtn.focus({ preventScroll: true });
         }
       }, 60);
@@ -202,10 +296,25 @@ function syncUI(force = false): void {
 
 function beginRun(): void {
   sound.unlock();
+  if (shop.isOpen()) {
+    shop.close();
+  }
   gestureTracker.reset();
   pointerDownDuringGameOver = false;
   swipeCue = null;
-  startGame(state);
+  lastRunFood = 0;
+
+  const startingPowerUps = consumeQueuedPowerUps(profile);
+  saveProfile(profile);
+
+  startGame(state, {
+    bestScore: profile.bestScore,
+    upgrades: profile.upgrades,
+    equippedAccessory: profile.equippedAccessory,
+    equippedSkin: profile.equippedSkin,
+    startingPowerUps,
+  });
+
   if (document.activeElement instanceof HTMLElement) {
     document.activeElement.blur();
   }
@@ -213,7 +322,16 @@ function beginRun(): void {
   announce('Game started. Swipe up or tap to jump, swipe down to dive.');
 }
 
+function openShop(): void {
+  sound.unlock();
+  gestureTracker.reset();
+  shop.open();
+}
+
 function handleTogglePause(): void {
+  if (shop.isOpen()) {
+    return;
+  }
   if (togglePause(state)) {
     gestureTracker.reset();
     if (state.phase === 'playing' && document.activeElement instanceof HTMLElement) {
@@ -248,9 +366,23 @@ const loop = new GameLoop({
     const cam = computeCamera(stageSize.width, stageSize.height);
     const prevBest = state.bestScore;
     const events = stepGame(state, dt, Math.random, cam.worldWidth);
-    if (state.bestScore > prevBest) {
-      saveBestScore(state.bestScore);
+
+    let profileDirty = false;
+    if (state.runFood > lastRunFood) {
+      const gained = state.runFood - lastRunFood;
+      lastRunFood = state.runFood;
+      profile.food += gained;
+      profile.totalFoodEarned += gained;
+      profileDirty = true;
     }
+    if (state.bestScore > prevBest) {
+      profile.bestScore = state.bestScore;
+      profileDirty = true;
+    }
+    if (profileDirty) {
+      saveProfile(profile);
+    }
+
     if (events.length > 0) {
       sound.handleEvents(events);
     }
@@ -272,9 +404,15 @@ resumeBtn.addEventListener('click', handleTogglePause);
 restartFromPauseBtn.addEventListener('click', beginRun);
 pauseBtn.addEventListener('click', handleTogglePause);
 muteBtn.addEventListener('click', handleToggleMute);
+hudShopBtn.addEventListener('click', openShop);
+startShopBtn.addEventListener('click', openShop);
+gameoverShopBtn.addEventListener('click', openShop);
 
 // Continuous touch / drag swipe + tap-to-jump on canvas
 canvas.addEventListener('pointerdown', (event) => {
+  if (shop.isOpen()) {
+    return;
+  }
   sound.unlock();
   if (state.phase === 'playing') {
     event.preventDefault();
@@ -291,7 +429,7 @@ canvas.addEventListener('pointerdown', (event) => {
 });
 
 canvas.addEventListener('pointermove', (event) => {
-  if (state.phase !== 'playing') {
+  if (shop.isOpen() || state.phase !== 'playing') {
     return;
   }
   const action = gestureTracker.onPointerMove(event.pointerId, event.clientY, performance.now());
@@ -305,6 +443,10 @@ canvas.addEventListener('pointermove', (event) => {
 });
 
 canvas.addEventListener('pointerup', (event) => {
+  if (shop.isOpen()) {
+    pointerDownDuringGameOver = false;
+    return;
+  }
   if (state.phase === 'playing') {
     const action = gestureTracker.onPointerUp(event.pointerId, event.clientY, performance.now());
     if (action === 'jump') {
@@ -332,9 +474,9 @@ canvas.addEventListener('pointercancel', (event) => {
   releaseDive(state);
 });
 
-// Keyboard controls
+// Keyboard controls (guarded while Shop dialog is open so native dialog keys behave cleanly)
 window.addEventListener('keydown', (event) => {
-  if (event.repeat) {
+  if (shop.isOpen() || event.repeat) {
     return;
   }
 
@@ -390,6 +532,9 @@ window.addEventListener('keydown', (event) => {
 });
 
 window.addEventListener('keyup', (event) => {
+  if (shop.isOpen()) {
+    return;
+  }
   const code = event.code;
   if (code === 'Space' || code === 'ArrowUp' || code === 'KeyW') {
     releaseJump(state);

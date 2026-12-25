@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta
       name="description"
-      content="Emma's Game — jump over river obstacles and dive under towering logjams and overhanging rocks."
+      content="Emma's Game — jump over river obstacles, dive under logjams and rock arches, collect Golden Fish Food, and unlock hats and power-ups."
     />
     <meta name="color-scheme" content="light" />
     <meta name="theme-color" content="#78c3dc" />
@@ -20,18 +20,47 @@
       </canvas>
 
       <header class="hud-bar" aria-label="Game status and controls">
-        <div class="score-cluster" aria-label="Scoreboard">
-          <div class="score-chip">
-            <span class="score-label">Score</span>
-            <span id="score-value" class="score-value">0</span>
+        <div class="hud-left">
+          <div class="score-cluster" aria-label="Scoreboard">
+            <div class="score-chip">
+              <span class="score-label">Score</span>
+              <span id="score-value" class="score-value">0</span>
+            </div>
+            <div class="score-chip score-chip-best">
+              <span class="score-label">Best</span>
+              <span id="best-value" class="score-value">0</span>
+            </div>
+            <div class="score-chip score-chip-food" aria-label="Fish food balance">
+              <svg class="food-hud-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M12 2.5 14.9 8.4l6.5.9-4.7 4.6 1.1 6.5L12 17.3l-5.8 3.1 1.1-6.5L2.6 9.3l6.5-.9Z"
+                  fill="#f5b82e"
+                  stroke="#854f08"
+                  stroke-width="1.6"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span id="food-value" class="score-value">0</span>
+            </div>
           </div>
-          <div class="score-chip score-chip-best">
-            <span class="score-label">Best</span>
-            <span id="best-value" class="score-value">0</span>
-          </div>
+
+          <div id="active-powerups" class="active-powerups" aria-label="Active power-ups" hidden></div>
         </div>
 
         <div class="hud-controls">
+          <button id="hud-shop-btn" class="hud-btn" type="button" aria-label="Open River Shop">
+            <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M4 9h16l-1.2 10H5.2L4 9Zm2-4h12l2 4H4l2-4Z"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span class="btn-label">Shop</span>
+          </button>
+
           <button id="pause-btn" class="hud-btn" type="button" hidden>
             <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
               <rect x="6" y="5" width="4" height="14" rx="1.2" fill="currentColor" />
@@ -69,14 +98,16 @@
       <section id="start-overlay" class="overlay-card" aria-labelledby="title-heading">
         <h1 id="title-heading" class="overlay-title">Emma's Game</h1>
         <p class="overlay-subtitle">
-          Leap over logs and boulders — and dive beneath towering logjams and overhanging rocks.
+          Jump over logs and boulders, dive under trees and rock arches, and collect Golden Fish Food!
         </p>
         <p class="overlay-hint">
           <strong>Swipe ↑</strong> or <strong>tap</strong> to jump, <strong>swipe ↓</strong> to dive
-          (works whether you lift or keep your finger down). Keys: <kbd>Space</kbd> / <kbd>↑</kbd> /
-          <kbd>↓</kbd>.
+          (lift or keep your finger down). Keys: <kbd>Space</kbd> / <kbd>↑</kbd> / <kbd>↓</kbd>.
         </p>
-        <button id="play-btn" class="primary-btn" type="button">Play</button>
+        <div class="overlay-actions">
+          <button id="play-btn" class="primary-btn" type="button">Play</button>
+          <button id="start-shop-btn" class="secondary-btn" type="button">Shop</button>
+        </div>
       </section>
 
       <section id="pause-overlay" class="overlay-card" aria-labelledby="pause-heading" hidden>
@@ -107,16 +138,74 @@
             <dd id="final-best">0</dd>
           </div>
           <div class="summary-item">
-            <dt>Logs</dt>
-            <dd id="final-logs">0</dd>
+            <dt>Food</dt>
+            <dd id="final-food">+0</dd>
           </div>
           <div class="summary-item">
-            <dt>Rocks</dt>
-            <dd id="final-rocks">0</dd>
+            <dt>Bank</dt>
+            <dd id="final-bank">0</dd>
           </div>
         </dl>
-        <button id="retry-btn" class="primary-btn" type="button">Play Again</button>
+        <div class="overlay-actions">
+          <button id="retry-btn" class="primary-btn" type="button">Play Again</button>
+          <button id="gameover-shop-btn" class="secondary-btn" type="button">Shop</button>
+        </div>
       </section>
+
+      <dialog id="shop-dialog" class="shop-dialog" closedby="any" aria-labelledby="shop-title">
+        <div class="shop-header">
+          <h1 id="shop-title" class="shop-title">River Shop</h1>
+          <div class="shop-header-right">
+            <div class="score-chip score-chip-food" aria-label="Fish food balance">
+              <svg class="food-hud-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M12 2.5 14.9 8.4l6.5.9-4.7 4.6 1.1 6.5L12 17.3l-5.8 3.1 1.1-6.5L2.6 9.3l6.5-.9Z"
+                  fill="#f5b82e"
+                  stroke="#854f08"
+                  stroke-width="1.6"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span id="shop-balance" class="score-value">0</span>
+            </div>
+            <button id="shop-close-btn" class="hud-btn shop-close-btn" type="button" aria-label="Close shop">
+              <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="shop-tablist" role="tablist" aria-label="Shop categories">
+          <button id="tab-hats" class="shop-tab" type="button" role="tab" aria-selected="true" tabindex="0">
+            Hats
+          </button>
+          <button id="tab-colors" class="shop-tab" type="button" role="tab" aria-selected="false" tabindex="-1">
+            Colors
+          </button>
+          <button id="tab-powerups" class="shop-tab" type="button" role="tab" aria-selected="false" tabindex="-1">
+            Power-Ups
+          </button>
+          <button id="tab-upgrades" class="shop-tab" type="button" role="tab" aria-selected="false" tabindex="-1">
+            Upgrades
+          </button>
+        </div>
+
+        <div class="shop-panels">
+          <div role="tabpanel" aria-labelledby="tab-hats">
+            <div id="shop-hats-grid" class="shop-grid"></div>
+          </div>
+          <div role="tabpanel" aria-labelledby="tab-colors" hidden>
+            <div id="shop-colors-grid" class="shop-grid"></div>
+          </div>
+          <div role="tabpanel" aria-labelledby="tab-powerups" hidden>
+            <div id="shop-powerups-grid" class="shop-grid"></div>
+          </div>
+          <div role="tabpanel" aria-labelledby="tab-upgrades" hidden>
+            <div id="shop-upgrades-grid" class="shop-grid"></div>
+          </div>
+        </div>
+      </dialog>
 
       <div
         id="sr-announcer"

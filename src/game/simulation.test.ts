@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   GAME_CONFIG,
   checkObstacleCollision,
+  createFoodItem,
   createGameState,
   createObstacle,
   releaseDive,
@@ -369,5 +370,97 @@ describe('river fish simulation', () => {
     const rock = createObstacle(1, 'rock', fish.x, 0, 'jump', false);
     fish.y = -rock.heightAboveWater - GAME_CONFIG.fishHalfHeight + 5;
     expect(checkObstacleCollision(fish, rock)).toBe(false);
+  });
+
+  it('collects all 4 fish food tiers with Golden awarding 15 and golden event', () => {
+    const state = createGameState();
+    startGame(state);
+    state.spawnTimer = 100;
+    state.foodSpawnTimer = 100;
+    state.powerUpSpawnTimer = 100;
+
+    state.foodItems.push(
+      createFoodItem(1, 'flake', GAME_CONFIG.fishX + 6, GAME_CONFIG.swimY),
+      createFoodItem(2, 'pellet', GAME_CONFIG.fishX + 12, GAME_CONFIG.swimY),
+      createFoodItem(3, 'kelp', GAME_CONFIG.fishX + 18, GAME_CONFIG.swimY),
+      createFoodItem(4, 'golden', GAME_CONFIG.fishX + 24, GAME_CONFIG.swimY),
+    );
+
+    const events = stepGame(state, FIXED_DT, seededRandom(20));
+    expect(state.runFood).toBe(24);
+    expect(state.goldenCollected).toBe(1);
+    expect(events).toContain('collect_food');
+    expect(events).toContain('collect_golden');
+  });
+
+  it('pulls nearby food toward the fish with Bubble Magnet upgrade', () => {
+    const state = createGameState();
+    startGame(state, {
+      upgrades: { magnet: 2, goldenLuck: 0, shieldStart: 0, finPower: 0 },
+    });
+    state.spawnTimer = 100;
+    state.foodSpawnTimer = 100;
+    state.powerUpSpawnTimer = 100;
+
+    state.foodItems.push(
+      createFoodItem(1, 'golden', GAME_CONFIG.fishX + 65, GAME_CONFIG.swimY - 45),
+    );
+    const startDist = Math.hypot(
+      state.foodItems[0].x - state.fish.x,
+      state.foodItems[0].y - state.fish.y,
+    );
+    stepGame(state, FIXED_DT, seededRandom(21));
+    const endDist = Math.hypot(
+      state.foodItems[0].x - state.fish.x,
+      state.foodItems[0].y - state.fish.y,
+    );
+    expect(endDist).toBeLessThan(startDist);
+  });
+
+  it('absorbs an obstacle hit with Bubble Shield and grants brief invincibility', () => {
+    const state = createGameState();
+    startGame(state, { startingPowerUps: { shield: true } });
+    state.spawnTimer = 100;
+    state.foodSpawnTimer = 100;
+    state.powerUpSpawnTimer = 100;
+    expect(state.activePowerUps.shieldCharges).toBe(1);
+
+    state.obstacles.push(createObstacle(1, 'log', GAME_CONFIG.fishX + 60, 0, 'jump', false));
+    let brokeShield = false;
+    for (let i = 0; i < 40; i += 1) {
+      const events = stepGame(state, FIXED_DT, seededRandom(22));
+      if (events.includes('shield_break')) {
+        brokeShield = true;
+        break;
+      }
+    }
+
+    expect(brokeShield).toBe(true);
+    expect(state.phase).toBe('playing');
+    expect(state.activePowerUps.shieldCharges).toBe(0);
+    expect(state.activePowerUps.invincibleTimer).toBeGreaterThan(0);
+  });
+
+  it('spawns only Golden Fish Food during Golden Frenzy and grants finPower bonus food', () => {
+    const state = createGameState();
+    startGame(state, {
+      startingPowerUps: { golden_frenzy: true },
+      upgrades: { magnet: 0, goldenLuck: 0, shieldStart: 0, finPower: 2 },
+    });
+    state.spawnTimer = 100;
+    state.powerUpSpawnTimer = 100;
+    state.foodSpawnTimer = 0.01;
+
+    stepGame(state, FIXED_DT, seededRandom(23));
+    expect(state.foodItems.length).toBeGreaterThan(0);
+    expect(state.foodItems.every((f) => f.kind === 'golden')).toBe(true);
+
+    // Clear 5th obstacle to verify finPower bonus (+2)
+    state.score = 4;
+    state.foodSpawnTimer = 100;
+    state.obstacles.push(createObstacle(1, 'log', GAME_CONFIG.fishX - 90, 0, 'jump', false));
+    stepGame(state, FIXED_DT, seededRandom(23));
+    expect(state.score).toBe(5);
+    expect(state.runFood).toBe(2);
   });
 });
