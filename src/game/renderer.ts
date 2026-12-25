@@ -1,12 +1,12 @@
+import { lerpBiomePalette, type BiomePalette } from './biomes';
 import { FISH_SKINS, type AccessoryId } from './catalog';
 import {
-  drawDiveArchRock,
-  drawDiveTree,
-  drawJumpLog,
-  drawJumpRock,
+  drawFloatingLog,
+  drawIceSheet,
   drawOnboardingHint,
+  drawRiverRock,
 } from './obstacles-render';
-import { GAME_CONFIG } from './simulation';
+import { GAME_CONFIG, RIVERBED_Y } from './simulation';
 import type { FoodItem, GameState, PowerUpPickup } from './types';
 
 export interface Camera {
@@ -36,7 +36,7 @@ export function computeCamera(width: number, height: number): Camera {
   const worldWidth = safeW / scale;
   const worldHeight = safeH / scale;
   const minWater = 195 * scale;
-  const maxWater = Math.max(minWater, safeH - 155 * scale);
+  const maxWater = Math.max(minWater, safeH - 175 * scale);
   const rawWater = safeH * 0.54;
   const waterScreenY = Math.min(maxWater, Math.max(minWater, rawWater));
 
@@ -57,40 +57,95 @@ function drawRoundedCloud(
   ctx.fill();
 }
 
+function drawAuroraAndStars(
+  ctx: CanvasRenderingContext2D,
+  state: GameState,
+  cam: Camera,
+  palette: BiomePalette,
+  skyHeight: number,
+  reducedMotion: boolean,
+): void {
+  const { worldWidth } = cam;
+
+  if (palette.starsAlpha > 0.02) {
+    ctx.save();
+    for (let i = 0; i < 24; i += 1) {
+      const sx = ((i * 97 + 41) % Math.max(400, Math.ceil(worldWidth)));
+      const sy = -skyHeight * (0.28 + ((i * 37) % 66) / 100);
+      const twinkle = reducedMotion ? 1 : 0.45 + 0.55 * Math.sin(state.elapsed * 2.8 + i * 1.7);
+      ctx.globalAlpha = palette.starsAlpha * twinkle * 0.85;
+      ctx.fillStyle = '#f5fbff';
+      ctx.beginPath();
+      ctx.arc(sx, sy, i % 4 === 0 ? 2 : 1.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  if (palette.auroraAlpha > 0.02) {
+    ctx.save();
+    const wave = reducedMotion ? 0 : state.elapsed * 0.9;
+    const auroraGrad = ctx.createLinearGradient(0, -skyHeight * 0.82, 0, -skyHeight * 0.25);
+    auroraGrad.addColorStop(0, 'rgba(92, 245, 198, 0)');
+    auroraGrad.addColorStop(0.42, `rgba(92, 245, 198, ${0.26 * palette.auroraAlpha})`);
+    auroraGrad.addColorStop(0.75, `rgba(92, 196, 245, ${0.2 * palette.auroraAlpha})`);
+    auroraGrad.addColorStop(1, 'rgba(92, 196, 245, 0)');
+    ctx.fillStyle = auroraGrad;
+
+    ctx.beginPath();
+    ctx.moveTo(-20, -skyHeight * 0.3);
+    for (let x = -20; x <= worldWidth + 20; x += 40) {
+      const y = -skyHeight * 0.64 + Math.sin(x * 0.011 + wave) * 24;
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(worldWidth + 20, -skyHeight * 0.24);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
 function drawSkyAndScenery(
   ctx: CanvasRenderingContext2D,
   state: GameState,
   cam: Camera,
   options: RenderOptions,
+  palette: BiomePalette,
   skyHeight: number,
 ): void {
   const { worldWidth } = cam;
   const scrollDist = options.reducedMotion ? state.distance * 0.15 : state.distance;
 
   const skyGrad = ctx.createLinearGradient(0, -skyHeight, 0, 8);
-  skyGrad.addColorStop(0, '#78c3dc');
-  skyGrad.addColorStop(0.55, '#bfe6ee');
-  skyGrad.addColorStop(1, '#faefd6');
+  skyGrad.addColorStop(0, palette.skyTop);
+  skyGrad.addColorStop(0.55, palette.skyMid);
+  skyGrad.addColorStop(1, palette.skyBottom);
   ctx.fillStyle = skyGrad;
   ctx.fillRect(-10, -skyHeight - 10, worldWidth + 20, skyHeight + 24);
 
+  drawAuroraAndStars(ctx, state, cam, palette, skyHeight, options.reducedMotion);
+
   const sunX = Math.min(worldWidth - 78, worldWidth * 0.78);
   const sunY = -skyHeight * 0.68;
-  const halo = ctx.createRadialGradient(sunX, sunY, 12, sunX, sunY, 96);
-  halo.addColorStop(0, 'rgba(255, 248, 214, 0.95)');
-  halo.addColorStop(0.35, 'rgba(255, 236, 173, 0.42)');
-  halo.addColorStop(1, 'rgba(255, 236, 173, 0)');
+  ctx.save();
+  ctx.globalAlpha = 0.45;
+  const halo = ctx.createRadialGradient(sunX, sunY, 14, sunX, sunY, 96);
+  halo.addColorStop(0, palette.sunHalo);
+  halo.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = halo;
   ctx.beginPath();
   ctx.arc(sunX, sunY, 96, 0, Math.PI * 2);
   ctx.fill();
+  ctx.restore();
 
-  ctx.fillStyle = '#fff5cf';
+  ctx.fillStyle = palette.sunColor;
   ctx.beginPath();
   ctx.arc(sunX, sunY, 27, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = 'rgba(255, 253, 246, 0.84)';
+  ctx.save();
+  ctx.globalAlpha = palette.starsAlpha > 0.5 ? 0.35 : 0.84;
+  ctx.fillStyle = palette.cloudColor;
   const cloudWrap = worldWidth + 220;
   const cloudDrift = scrollDist * 0.055;
   const clouds = [
@@ -103,11 +158,12 @@ function drawSkyAndScenery(
     const cx = (((c.base - cloudDrift) % cloudWrap) + cloudWrap) % cloudWrap - 110;
     drawRoundedCloud(ctx, cx, c.y, c.size);
   }
+  ctx.restore();
 
   const farSpan = 340;
   const farOffset = scrollDist * 0.09;
   const farStart = -((farOffset % farSpan) + farSpan) % farSpan - farSpan;
-  ctx.fillStyle = '#89b4b8';
+  ctx.fillStyle = palette.farMountain;
   ctx.beginPath();
   ctx.moveTo(-20, 4);
   for (let x = farStart; x < worldWidth + farSpan; x += farSpan) {
@@ -123,7 +179,7 @@ function drawSkyAndScenery(
   const nearSpan = 280;
   const nearOffset = scrollDist * 0.18;
   const nearStart = -((nearOffset % nearSpan) + nearSpan) % nearSpan - nearSpan;
-  ctx.fillStyle = '#6d9c76';
+  ctx.fillStyle = palette.nearHill;
   ctx.beginPath();
   ctx.moveTo(-20, 4);
   for (let x = nearStart; x < worldWidth + nearSpan; x += nearSpan) {
@@ -143,10 +199,10 @@ function drawSkyAndScenery(
     const baseY = -12;
     const tx = x + ((idx * 31) % 24);
 
-    ctx.fillStyle = '#6c4d35';
+    ctx.fillStyle = palette.trunkColor;
     ctx.fillRect(tx - 2.5, baseY - trunkH, 5, trunkH + 4);
 
-    ctx.fillStyle = idx % 2 === 0 ? '#3e6e4e' : '#356046';
+    ctx.fillStyle = idx % 2 === 0 ? palette.treeDark : palette.treeLight;
     ctx.beginPath();
     ctx.moveTo(tx, baseY - trunkH - h);
     ctx.lineTo(tx - 15, baseY - trunkH - h * 0.36);
@@ -154,7 +210,7 @@ function drawSkyAndScenery(
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = idx % 2 === 0 ? '#497d58' : '#3e6e4e';
+    ctx.fillStyle = idx % 2 === 0 ? palette.treeLight : palette.treeDark;
     ctx.beginPath();
     ctx.moveTo(tx, baseY - trunkH - h * 0.7);
     ctx.lineTo(tx - 19, baseY - trunkH);
@@ -164,12 +220,12 @@ function drawSkyAndScenery(
   }
 
   const bankGrad = ctx.createLinearGradient(0, -18, 0, 2);
-  bankGrad.addColorStop(0, '#78ab64');
-  bankGrad.addColorStop(1, '#58894c');
+  bankGrad.addColorStop(0, palette.bankTop);
+  bankGrad.addColorStop(1, palette.bankBottom);
   ctx.fillStyle = bankGrad;
   ctx.fillRect(-10, -16, worldWidth + 20, 18);
 
-  ctx.fillStyle = '#c9b38f';
+  ctx.fillStyle = palette.pebbleColor;
   const pebbleSpan = 64;
   const pebbleStart = -((scrollDist * 0.38) % pebbleSpan) - pebbleSpan;
   for (let x = pebbleStart, i = 0; x < worldWidth + pebbleSpan; x += pebbleSpan, i += 1) {
@@ -179,28 +235,92 @@ function drawSkyAndScenery(
   }
 }
 
+function drawWeather(
+  ctx: CanvasRenderingContext2D,
+  state: GameState,
+  cam: Camera,
+  palette: BiomePalette,
+  skyHeight: number,
+  reducedMotion: boolean,
+): void {
+  if (reducedMotion) return;
+  const { worldWidth } = cam;
+
+  if (palette.snowAlpha > 0.03) {
+    ctx.save();
+    ctx.globalAlpha = palette.snowAlpha * 0.85;
+    ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < 28; i += 1) {
+      const fx =
+        (((i * 73 - state.distance * 0.25 + Math.sin(state.elapsed * 1.6 + i) * 18) %
+          (worldWidth + 40)) +
+          worldWidth +
+          40) %
+          (worldWidth + 40) -
+        20;
+      const fy =
+        (((i * 47 + state.elapsed * (34 + (i % 4) * 8)) % (skyHeight + 10)) + skyHeight + 10) %
+          (skyHeight + 10) -
+        skyHeight;
+      ctx.beginPath();
+      ctx.arc(fx, fy, 1.8 + (i % 3) * 1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  if (palette.leavesAlpha > 0.03) {
+    ctx.save();
+    ctx.globalAlpha = palette.leavesAlpha * 0.85;
+    const colors = ['#d95a2b', '#e69f2c', '#b83b2c'];
+    for (let i = 0; i < 16; i += 1) {
+      const lx =
+        (((i * 93 - state.distance * 0.32 + Math.sin(state.elapsed * 2 + i) * 24) %
+          (worldWidth + 40)) +
+          worldWidth +
+          40) %
+          (worldWidth + 40) -
+        20;
+      const ly =
+        (((i * 59 + state.elapsed * (28 + (i % 3) * 10)) % (skyHeight + 8)) + skyHeight + 8) %
+          (skyHeight + 8) -
+        skyHeight;
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(state.elapsed * 1.8 + i);
+      ctx.fillStyle = colors[i % colors.length];
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 5, 2.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+}
+
 function drawRiverBody(
   ctx: CanvasRenderingContext2D,
   state: GameState,
   cam: Camera,
   options: RenderOptions,
-  waterDepth: number,
+  palette: BiomePalette,
 ): void {
   const { worldWidth } = cam;
   const scrollDist = options.reducedMotion ? state.distance * 0.25 : state.distance;
 
-  const riverGrad = ctx.createLinearGradient(0, 0, 0, waterDepth);
-  riverGrad.addColorStop(0, '#2ea4ae');
-  riverGrad.addColorStop(0.32, '#1f8798');
-  riverGrad.addColorStop(0.75, '#13596b');
-  riverGrad.addColorStop(1, '#0d3948');
+  const riverGrad = ctx.createLinearGradient(0, 0, 0, RIVERBED_Y + 8);
+  riverGrad.addColorStop(0, palette.waterTop);
+  riverGrad.addColorStop(0.38, palette.waterMid);
+  riverGrad.addColorStop(0.78, palette.waterDeep);
+  riverGrad.addColorStop(1, palette.waterBottom);
   ctx.fillStyle = riverGrad;
-  ctx.fillRect(-10, -2, worldWidth + 20, waterDepth + 14);
+  ctx.fillRect(-10, -2, worldWidth + 20, RIVERBED_Y + 14);
 
+  // Soft fading diagonal sun shafts reaching the sandy riverbed
   ctx.save();
-  const rayGrad = ctx.createLinearGradient(0, 0, 0, waterDepth * 0.9);
-  rayGrad.addColorStop(0, 'rgba(218, 249, 252, 0.15)');
-  rayGrad.addColorStop(0.55, 'rgba(218, 249, 252, 0.06)');
+  const rayGrad = ctx.createLinearGradient(0, 0, 0, RIVERBED_Y);
+  rayGrad.addColorStop(0, 'rgba(218, 249, 252, 0.16)');
+  rayGrad.addColorStop(0.6, 'rgba(218, 249, 252, 0.06)');
   rayGrad.addColorStop(1, 'rgba(218, 249, 252, 0)');
   ctx.fillStyle = rayGrad;
   const raySpan = 190;
@@ -209,22 +329,23 @@ function drawRiverBody(
     ctx.beginPath();
     ctx.moveTo(x, 0);
     ctx.lineTo(x + 36, 0);
-    ctx.lineTo(x - 16, waterDepth * 0.9);
-    ctx.lineTo(x - 58, waterDepth * 0.9);
+    ctx.lineTo(x - 16, RIVERBED_Y);
+    ctx.lineTo(x - 58, RIVERBED_Y);
     ctx.closePath();
     ctx.fill();
   }
   ctx.restore();
 
-  const grassSpan = 120;
+  // Underwater weeds rooted straight into the riverbed floor
+  const grassSpan = 112;
   const grassStart = -((scrollDist * 0.55) % grassSpan) - grassSpan;
-  ctx.strokeStyle = 'rgba(38, 126, 102, 0.52)';
+  ctx.strokeStyle = palette.weedColor;
   ctx.lineWidth = 3;
   ctx.lineCap = 'round';
   for (let x = grassStart, i = 0; x < worldWidth + grassSpan; x += grassSpan, i += 1) {
     const sway = options.reducedMotion ? 0 : Math.sin(state.elapsed * 3.1 + i) * 7;
-    const base = waterDepth - 8;
-    const h = 28 + (i % 3) * 10;
+    const base = RIVERBED_Y + 2;
+    const h = 24 + (i % 3) * 9;
     ctx.beginPath();
     ctx.moveTo(x + 22, base);
     ctx.quadraticCurveTo(x + 16 + sway * 0.6, base - h * 0.55, x + 20 + sway, base - h);
@@ -236,26 +357,17 @@ function drawRiverBody(
     ctx.stroke();
   }
 
-  const bedSpan = 92;
-  const bedStart = -((scrollDist * 0.68) % bedSpan) - bedSpan;
-  for (let x = bedStart, i = 0; x < worldWidth + bedSpan; x += bedSpan, i += 1) {
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(13, 47, 58, 0.65)' : 'rgba(26, 75, 86, 0.55)';
-    ctx.beginPath();
-    ctx.ellipse(x + 30, waterDepth - 10, 22 + (i % 3) * 6, 10, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
+  // Horizontal current streaks showing flow direction
   ctx.strokeStyle = 'rgba(232, 252, 255, 0.24)';
   ctx.lineCap = 'round';
   const streakWrap = worldWidth + 140;
   const streakRows = [
     { y: 18, speed: 1.0, len: 52, gap: 190, w: 2.2 },
-    { y: 44, speed: 0.88, len: 38, gap: 230, w: 1.8 },
-    { y: 74, speed: 0.78, len: 48, gap: 240, w: 1.7 },
-    { y: 108, speed: 0.68, len: 40, gap: 220, w: 1.5 },
+    { y: 48, speed: 0.88, len: 38, gap: 230, w: 1.8 },
+    { y: 82, speed: 0.78, len: 48, gap: 240, w: 1.7 },
+    { y: 116, speed: 0.68, len: 40, gap: 220, w: 1.5 },
   ];
   for (const row of streakRows) {
-    if (row.y > waterDepth - 14) continue;
     ctx.lineWidth = row.w;
     const offset = scrollDist * row.speed;
     for (let base = 0; base < streakWrap; base += row.gap) {
@@ -266,6 +378,70 @@ function drawRiverBody(
       ctx.stroke();
     }
   }
+}
+
+function drawRiverbed(
+  ctx: CanvasRenderingContext2D,
+  state: GameState,
+  cam: Camera,
+  options: RenderOptions,
+  palette: BiomePalette,
+  waterDepth: number,
+): void {
+  const { worldWidth } = cam;
+  const scrollDist = options.reducedMotion ? state.distance * 0.25 : state.distance;
+  const bedBottomEdge = Math.max(RIVERBED_Y + 40, waterDepth + 24);
+
+  // Rolling sandy riverbed contour
+  ctx.beginPath();
+  ctx.moveTo(-10, bedBottomEdge);
+  ctx.lineTo(-10, RIVERBED_Y);
+  const seg = 64;
+  for (let x = -10; x <= worldWidth + seg; x += seg) {
+    const ripple = Math.sin((x + scrollDist * 0.85) * 0.025) * 3.5;
+    ctx.lineTo(x, RIVERBED_Y + ripple);
+  }
+  ctx.lineTo(worldWidth + 20, bedBottomEdge);
+  ctx.closePath();
+
+  const bedGrad = ctx.createLinearGradient(0, RIVERBED_Y - 4, 0, RIVERBED_Y + 56);
+  bedGrad.addColorStop(0, palette.bedTop);
+  bedGrad.addColorStop(0.5, palette.bedBottom);
+  bedGrad.addColorStop(1, palette.earthDark);
+  ctx.fillStyle = bedGrad;
+  ctx.fill();
+
+  // Layered smooth earth filling cleanly down to the bottom edge (great on portrait mobile!)
+  const deepGrad = ctx.createLinearGradient(0, RIVERBED_Y + 46, 0, bedBottomEdge);
+  deepGrad.addColorStop(0, palette.earthDark);
+  deepGrad.addColorStop(1, '#181412');
+  ctx.fillStyle = deepGrad;
+  ctx.fillRect(-10, RIVERBED_Y + 46, worldWidth + 20, Math.max(0, bedBottomEdge - (RIVERBED_Y + 46)));
+
+  // Scattered rounded river stones resting naturally on the riverbed sand
+  const stoneSpan = 96;
+  const stoneStart = -((scrollDist * 0.85) % stoneSpan) - stoneSpan;
+  for (let x = stoneStart, i = 0; x < worldWidth + stoneSpan; x += stoneSpan, i += 1) {
+    ctx.fillStyle = i % 2 === 0 ? palette.rockDark : palette.rockMid;
+    ctx.beginPath();
+    ctx.ellipse(x + 28, RIVERBED_Y + 8 + (i % 2) * 5, 16 + (i % 3) * 4, 7.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.beginPath();
+    ctx.ellipse(x + 24, RIVERBED_Y + 6 + (i % 2) * 5, 8, 3, -0.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Subtle sunlit sandy ridge highlight along riverbed floor
+  ctx.strokeStyle = 'rgba(255, 248, 224, 0.25)';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  for (let x = -10; x <= worldWidth + seg; x += seg) {
+    const ripple = Math.sin((x + scrollDist * 0.85) * 0.025) * 3.5;
+    if (x === -10) ctx.moveTo(x, RIVERBED_Y + ripple + 1);
+    else ctx.lineTo(x, RIVERBED_Y + ripple + 1);
+  }
+  ctx.stroke();
 }
 
 function drawWaterSurface(
@@ -354,7 +530,6 @@ function drawFoodItem(ctx: CanvasRenderingContext2D, food: FoodItem, elapsed: nu
     ctx.arc(0, 0, 2.6, 0, Math.PI * 2);
     ctx.fill();
   } else {
-    // Radiant Golden Fish Food (the best!)
     const pulse = 1 + Math.sin(elapsed * 7 + food.bobPhase) * 0.09;
     const halo = ctx.createRadialGradient(0, 0, 4, 0, 0, 24 * pulse);
     halo.addColorStop(0, 'rgba(255, 240, 148, 0.92)');
@@ -365,7 +540,6 @@ function drawFoodItem(ctx: CanvasRenderingContext2D, food: FoodItem, elapsed: nu
     ctx.arc(0, 0, 24 * pulse, 0, Math.PI * 2);
     ctx.fill();
 
-    // Slow rotating golden star burst
     ctx.save();
     ctx.rotate(elapsed * 1.4 + food.bobPhase);
     const goldGrad = ctx.createLinearGradient(-10, -10, 10, 10);
@@ -427,7 +601,6 @@ function drawPowerUpPickup(
   ctx.fill();
   ctx.stroke();
 
-  // Bubble gloss arc
   ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
   ctx.beginPath();
   ctx.ellipse(-5.5, -7, 5, 2.4, -0.5, 0, Math.PI * 2);
@@ -494,11 +667,9 @@ function drawFishAccessory(
 
   ctx.save();
   if (accessory === 'top_hat') {
-    // Tall classic charcoal silk stovepipe top hat perched jauntily on Emma's fish!
     ctx.translate(7, -12.5);
     ctx.rotate(-0.14);
 
-    // Hat brim
     ctx.fillStyle = '#1f2328';
     ctx.strokeStyle = '#0e1114';
     ctx.lineWidth = 1.6;
@@ -507,7 +678,6 @@ function drawFishAccessory(
     ctx.fill();
     ctx.stroke();
 
-    // Tall crown
     ctx.fillStyle = '#252a30';
     ctx.beginPath();
     ctx.moveTo(-9.5, -1);
@@ -518,7 +688,6 @@ function drawFishAccessory(
     ctx.fill();
     ctx.stroke();
 
-    // Silk vertical sheen highlight
     ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
     ctx.beginPath();
     ctx.moveTo(-6.2, -4);
@@ -528,14 +697,12 @@ function drawFishAccessory(
     ctx.closePath();
     ctx.fill();
 
-    // Bold crimson-terracotta ribbon band
     ctx.fillStyle = '#cf4934';
     ctx.fillRect(-9.7, -7, 19.4, 5);
     ctx.strokeStyle = '#6d1b10';
     ctx.lineWidth = 0.9;
     ctx.strokeRect(-9.7, -7, 19.4, 5);
 
-    // Gleaming gold buckle
     ctx.strokeStyle = '#ffd152';
     ctx.lineWidth = 1.6;
     ctx.strokeRect(-3, -6.5, 6, 4);
@@ -563,7 +730,6 @@ function drawFishAccessory(
     ctx.fill();
     ctx.stroke();
   } else if (accessory === 'shades') {
-    // Cool dark sunglasses sitting right over the fish's eye
     ctx.fillStyle = '#181e24';
     ctx.strokeStyle = '#0c1014';
     ctx.lineWidth = 1.5;
@@ -575,7 +741,6 @@ function drawFishAccessory(
     ctx.moveTo(eyeX - 6.5, eyeY - 1.5);
     ctx.lineTo(eyeX - 18, eyeY - 3.5);
     ctx.stroke();
-    // Crisp sky glint
     ctx.strokeStyle = 'rgba(170, 232, 255, 0.8)';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
@@ -585,7 +750,6 @@ function drawFishAccessory(
   } else if (accessory === 'captain') {
     ctx.translate(6, -12);
     ctx.rotate(-0.12);
-    // Navy visor peak
     ctx.fillStyle = '#1c2b45';
     ctx.strokeStyle = '#0d1526';
     ctx.lineWidth = 1.4;
@@ -593,7 +757,6 @@ function drawFishAccessory(
     ctx.ellipse(6, 0, 12, 3.2, 0.14, 0, Math.PI);
     ctx.fill();
     ctx.stroke();
-    // Crisp white cap crown
     ctx.fillStyle = '#f8f9fa';
     ctx.beginPath();
     ctx.moveTo(-11, -1);
@@ -603,7 +766,6 @@ function drawFishAccessory(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    // Navy band + gold badge
     ctx.fillStyle = '#1c2b45';
     ctx.fillRect(-11.2, -4.5, 22.4, 3.8);
     ctx.fillStyle = '#ffd152';
@@ -632,7 +794,6 @@ function drawFishAccessory(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    // Tiny jewels
     ctx.fillStyle = '#df3b57';
     ctx.beginPath();
     ctx.arc(0, -4.2, 2.2, 0, Math.PI * 2);
@@ -662,7 +823,6 @@ function drawFish(ctx: CanvasRenderingContext2D, state: GameState): void {
     ctx.restore();
   }
 
-  // Magnet ring pulse around fish
   if (active.magnetTimer > 0) {
     const ring = 34 + Math.sin(state.elapsed * 9) * 5;
     ctx.save();
@@ -675,7 +835,6 @@ function drawFish(ctx: CanvasRenderingContext2D, state: GameState): void {
     ctx.restore();
   }
 
-  // Golden frenzy warm halo
   if (active.goldenFrenzyTimer > 0) {
     const halo = ctx.createRadialGradient(fish.x, fish.y, 12, fish.x, fish.y, 44);
     halo.addColorStop(0, 'rgba(255, 232, 118, 0.45)');
@@ -703,7 +862,6 @@ function drawFish(ctx: CanvasRenderingContext2D, state: GameState): void {
   }
 
   ctx.save();
-  // Brief blink right after shield absorbs a hit
   if (active.invincibleTimer > 0 && Math.floor(active.invincibleTimer * 12) % 2 === 0) {
     ctx.globalAlpha = 0.6;
   }
@@ -717,7 +875,6 @@ function drawFish(ctx: CanvasRenderingContext2D, state: GameState): void {
 
   const wag = Math.sin(fish.tailPhase) * (fish.inAir ? 5.5 : fish.diving ? 6.2 : 4.2);
 
-  // Forked tail fin
   ctx.fillStyle = skin.tail;
   ctx.strokeStyle = skin.stroke;
   ctx.lineWidth = 1.6;
@@ -732,7 +889,6 @@ function drawFish(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.fill();
   ctx.stroke();
 
-  // Crested dorsal fin (tuck slightly lower visually if wearing a hat)
   ctx.fillStyle = skin.fin;
   ctx.beginPath();
   ctx.moveTo(-11, -10);
@@ -741,7 +897,6 @@ function drawFish(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.fill();
   ctx.stroke();
 
-  // Main fish body
   const bodyGrad = ctx.createLinearGradient(0, -16, 0, 16);
   bodyGrad.addColorStop(0, skin.top);
   bodyGrad.addColorStop(0.5, skin.mid);
@@ -839,12 +994,10 @@ function drawFish(ctx: CanvasRenderingContext2D, state: GameState): void {
     ctx.fill();
   }
 
-  // Draw equipped accessory in the fish's own coordinate space (so Top Hat rides along cleanly!)
   drawFishAccessory(ctx, state.equippedAccessory, eyeX, eyeY);
 
   ctx.restore();
 
-  // Protective Bubble Shield surrounding fish (and hat!)
   if (active.shieldCharges > 0) {
     const r = active.shieldCharges > 1 ? 38 : 35;
     ctx.save();
@@ -935,6 +1088,41 @@ function drawFloatingLabels(ctx: CanvasRenderingContext2D, state: GameState): vo
   ctx.restore();
 }
 
+function drawBiomeBanner(
+  ctx: CanvasRenderingContext2D,
+  state: GameState,
+  width: number,
+): void {
+  if (state.biomeBannerTimer <= 0 || !state.biomeBannerText) {
+    return;
+  }
+  const t = state.biomeBannerTimer / GAME_CONFIG.biomeBannerSeconds;
+  const alpha = t < 0.25 ? t / 0.25 : t > 0.85 ? (1 - t) / 0.15 : 1;
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.font = '700 22px ui-serif, Georgia, serif';
+  const label = state.biomeBannerText;
+  const pillW = ctx.measureText(label).width + 38;
+  const pillH = 42;
+  const cx = width / 2;
+  const cy = 92;
+
+  ctx.fillStyle = 'rgba(255, 250, 240, 0.9)';
+  ctx.strokeStyle = 'rgba(26, 49, 54, 0.22)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.roundRect(cx - pillW / 2, cy - pillH / 2, pillW, pillH, pillH / 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#1a3136';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, cx, cy + 1);
+  ctx.restore();
+}
+
 function drawSwipeCue(ctx: CanvasRenderingContext2D, cue: SwipeCue): void {
   const progress = Math.min(1, cue.age / cue.duration);
   const alpha = (1 - progress) * 0.85;
@@ -971,8 +1159,9 @@ export function renderGame(
   options: RenderOptions,
 ): void {
   const cam = computeCamera(width, height);
+  const palette = lerpBiomePalette(state.prevBiome, state.biome, state.biomeTransition);
   const skyHeight = cam.waterScreenY / cam.scale + 10;
-  const waterDepth = Math.max(150, cam.worldHeight - cam.waterScreenY / cam.scale + 16);
+  const waterDepth = Math.max(RIVERBED_Y + 40, cam.worldHeight - cam.waterScreenY / cam.scale + 16);
 
   ctx.save();
 
@@ -987,22 +1176,20 @@ export function renderGame(
   ctx.translate(shakeX, cam.waterScreenY + shakeY);
   ctx.scale(cam.scale, cam.scale);
 
-  drawSkyAndScenery(ctx, state, cam, options, skyHeight);
-  drawRiverBody(ctx, state, cam, options, waterDepth);
+  drawSkyAndScenery(ctx, state, cam, options, palette, skyHeight);
+  drawRiverBody(ctx, state, cam, options, palette);
 
   for (const obs of state.obstacles) {
-    if (obs.clearance === 'dive') {
-      if (obs.kind === 'log') {
-        drawDiveTree(ctx, obs, state.elapsed, skyHeight);
-      } else {
-        drawDiveArchRock(ctx, obs, state.elapsed, skyHeight);
-      }
+    if (obs.kind === 'rock') {
+      drawRiverRock(ctx, obs, state.elapsed, palette);
     } else if (obs.kind === 'log') {
-      drawJumpLog(ctx, obs, state.elapsed, waterDepth);
+      drawFloatingLog(ctx, obs, state.elapsed, palette);
     } else {
-      drawJumpRock(ctx, obs, state.elapsed, waterDepth);
+      drawIceSheet(ctx, obs, state.elapsed);
     }
   }
+
+  drawRiverbed(ctx, state, cam, options, palette, waterDepth);
 
   for (const food of state.foodItems) {
     drawFoodItem(ctx, food, state.elapsed);
@@ -1014,6 +1201,7 @@ export function renderGame(
 
   drawFish(ctx, state);
   drawWaterSurface(ctx, state, cam, options);
+  drawWeather(ctx, state, cam, palette, skyHeight, options.reducedMotion);
 
   for (const obs of state.obstacles) {
     drawOnboardingHint(ctx, obs, state.elapsed);
@@ -1023,6 +1211,8 @@ export function renderGame(
   drawFloatingLabels(ctx, state);
 
   ctx.restore();
+
+  drawBiomeBanner(ctx, state, width);
 
   if (!options.reducedMotion && options.swipeCue && options.swipeCue.age < options.swipeCue.duration) {
     drawSwipeCue(ctx, options.swipeCue);

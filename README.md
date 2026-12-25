@@ -1,6 +1,6 @@
 # Emma's Game
 
-Swim upstream as a river fish — jump over logs and mossy boulders, dive under low river trees and rock arches, collect different tiers of Fish Food (**Golden** is the best!), and customize your fish in the **River Shop**.
+Swim upstream as a river fish — jump over rocks seated on the riverbed, dive under floating logs, leap hole-to-hole across the Frozen River, collect tiers of Fish Food (**Golden** is the best!), enjoy retro chiptune music, and customize your fish in the **River Shop**.
 
 - **Live site:** https://ubertesla.github.io/emmas-game/
 - **Repository:** https://github.com/UberTesla/emmas-game
@@ -10,7 +10,15 @@ Swim upstream as a river fish — jump over logs and mossy boulders, dive under 
 - **Touch / Mouse:** **Swipe up** or **tap/click** to jump, **swipe down** to dive (works whether you lift or keep your finger down).
 - **Keyboard:** `Space`, `↑`, or `W` to jump · `↓` or `S` to dive
 - **Pause / Resume:** Click Pause, or press `P` / `Esc`
+- **Music:** Click Music, or press `N`
 - **Sound:** Click Sound, or press `M`
+
+## Biomes (Smooth Transition Every 50 Points)
+
+- **Pine River** (0+)
+- **Frozen River** (50+) — jump out of each open water hole and into the next!
+- **Autumn Canyon** (100+)
+- **Aurora Rapids** (150+)
 
 ## Fish Food & River Shop
 

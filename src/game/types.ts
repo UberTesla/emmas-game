@@ -1,3 +1,4 @@
+import type { BiomeId } from './biomes';
 import type {
   AccessoryId,
   FishSkinId,
@@ -8,7 +9,7 @@ import type {
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
-export type ObstacleKind = 'log' | 'rock';
+export type ObstacleKind = 'log' | 'rock' | 'ice';
 
 export type ObstacleClearance = 'jump' | 'dive';
 
@@ -105,11 +106,13 @@ export type GameEvent =
   | 'milestone'
   | 'hit_log'
   | 'hit_rock'
+  | 'hit_ice'
   | 'new_best'
   | 'collect_food'
   | 'collect_golden'
   | 'powerup_pickup'
   | 'shield_break'
+  | 'biome_change'
   | 'purchase';
 
 export interface StartRunOptions {
@@ -118,6 +121,8 @@ export interface StartRunOptions {
   equippedAccessory?: AccessoryId;
   equippedSkin?: FishSkinId;
   startingPowerUps?: Partial<Record<PowerUpKind, boolean>>;
+  initialBiome?: BiomeId;
+  initialScore?: number;
 }
 
 export interface GameState {
@@ -136,6 +141,12 @@ export interface GameState {
   hitShakeTimer: number;
   hitKind: ObstacleKind | null;
   hitClearance: ObstacleClearance | null;
+  biome: BiomeId;
+  prevBiome: BiomeId;
+  biomeTransition: number;
+  biomeBannerTimer: number;
+  biomeBannerText: string;
+  shownIceHint: boolean;
   nextObstacleId: number;
   nextPickupId: number;
   spawnTimer: number;
@@ -144,8 +155,6 @@ export interface GameState {
   lastObstacleKind: ObstacleKind | null;
   lastObstacleWidth: number;
   sameKindRun: number;
-  lastClearance: ObstacleClearance | null;
-  sameClearanceRun: number;
   spawnedCount: number;
   newBestAchieved: boolean;
   equippedAccessory: AccessoryId;

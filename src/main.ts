@@ -1,15 +1,20 @@
 import './style.css';
 import { SoundEffects } from './game/audio';
+import { BIOME_ORDER, type BiomeId } from './game/biomes';
 import {
+  ACCESSORY_LIST,
   consumeQueuedPowerUps,
   createDefaultProfile,
   sanitizeProfile,
+  type AccessoryId,
   type PlayerProfile,
 } from './game/catalog';
 import { GameLoop, resizeCanvasToDisplaySize } from './game/engine';
 import { SwipeGestureTracker } from './game/gestures';
+import { RetroMusicPlayer } from './game/music';
 import { computeCamera, renderGame, type SwipeCue } from './game/renderer';
 import {
+  GAME_CONFIG,
   createGameState,
   releaseDive,
   releaseJump,
@@ -26,6 +31,7 @@ import { ShopUI } from './shop-ui';
 const LEGACY_BEST_SCORE_KEY = 'emmas-game-best-score';
 const PROFILE_KEY = 'emmas-game-profile-v1';
 const MUTED_KEY = 'emmas-game-muted';
+const MUSIC_MUTED_KEY = 'emmas-game-music-muted';
 
 function loadLegacyBestScore(): number {
   try {
@@ -60,17 +66,17 @@ function saveProfile(profile: PlayerProfile): void {
   }
 }
 
-function loadMuted(): boolean {
+function loadFlag(key: string): boolean {
   try {
-    return window.localStorage.getItem(MUTED_KEY) === 'true';
+    return window.localStorage.getItem(key) === 'true';
   } catch {
     return false;
   }
 }
 
-function saveMuted(muted: boolean): void {
+function saveFlag(key: string, value: boolean): void {
   try {
-    window.localStorage.setItem(MUTED_KEY, String(muted));
+    window.localStorage.setItem(key, String(value));
   } catch {
     // Ignore storage errors.
   }
@@ -97,6 +103,9 @@ const activePowerUpsEl = getEl<HTMLElement>('#active-powerups');
 const hudShopBtn = getEl<HTMLButtonElement>('#hud-shop-btn');
 const pauseBtn = getEl<HTMLButtonElement>('#pause-btn');
 const pauseBtnLabel = getEl<HTMLElement>('#pause-btn .btn-label');
+const musicBtn = getEl<HTMLButtonElement>('#music-btn');
+const musicOnIcon = getEl<SVGElement>('.icon-music-on');
+const musicOffIcon = getEl<SVGElement>('.icon-music-off');
 const muteBtn = getEl<HTMLButtonElement>('#mute-btn');
 const soundOnIcon = getEl<SVGElement>('.icon-sound-on');
 const soundOffIcon = getEl<SVGElement>('.icon-sound-off');
@@ -121,10 +130,39 @@ const gameoverShopBtn = getEl<HTMLButtonElement>('#gameover-shop-btn');
 const shopDialog = getEl<HTMLDialogElement>('#shop-dialog');
 
 const profile = loadProfile();
+
+// Dev-only preview flags (stripped completely from production builds)
+let devInitialBiome: BiomeId | undefined;
+if (import.meta.env.DEV) {
+  const params = new URLSearchParams(window.location.search);
+  const b = params.get('biome') as BiomeId | null;
+  if (b && BIOME_ORDER.includes(b)) {
+    devInitialBiome = b;
+  }
+  const h = params.get('hat') as AccessoryId | null;
+  if (h && ACCESSORY_LIST.some((a) => a.id === h)) {
+    if (!profile.unlockedAccessories.includes(h)) {
+      profile.unlockedAccessories.push(h);
+    }
+    profile.equippedAccessory = h;
+  }
+}
+
 const state = createGameState(profile);
+if (devInitialBiome) {
+  state.biome = devInitialBiome;
+  state.prevBiome = devInitialBiome;
+  state.biomeTransition = 1;
+}
+
 const sound = new SoundEffects();
+const music = new RetroMusicPlayer();
 const gestureTracker = new SwipeGestureTracker();
-sound.setMuted(loadMuted());
+
+const initialSfxMuted = loadFlag(MUTED_KEY);
+const initialMusicMuted = loadFlag(MUSIC_MUTED_KEY);
+sound.setMuted(initialSfxMuted);
+music.setMuted(initialSfxMuted || initialMusicMuted);
 
 const shop = new ShopUI(shopDialog, {
   getProfile: () => profile,
@@ -156,6 +194,7 @@ let lastRunFood = 0;
 let lastPowerUpSummary = '';
 let swipeCue: SwipeCue | null = null;
 let pointerDownDuringGameOver = false;
+let musicMutedPref = initialMusicMuted;
 
 function spawnSwipeCue(clientX: number, clientY: number, action: 'jump' | 'dive'): void {
   const rect = canvas.getBoundingClientRect();
@@ -169,16 +208,16 @@ function spawnSwipeCue(clientX: number, clientY: number, action: 'jump' | 'dive'
 }
 
 function getGameOverReason(): string {
-  if (state.hitClearance === 'dive') {
-    return state.hitKind === 'log'
-      ? 'Caught on a low tree bough — dive under it!'
-      : 'Bumped a river rock arch — dive under it!';
+  if (state.hitKind === 'ice') {
+    return 'Slipped on the river ice — jump from hole to hole!';
   }
-  return state.hitKind === 'log'
-    ? 'Bonked a river log — jump over it!'
-    : state.hitKind === 'rock'
-      ? 'Bumped a river boulder — jump over it!'
-      : 'Splash! You hit an obstacle.';
+  if (state.hitKind === 'log') {
+    return 'Caught on a floating log — dive under it!';
+  }
+  if (state.hitKind === 'rock') {
+    return 'Bumped a river rock — jump over it!';
+  }
+  return 'Splash! You hit an obstacle.';
 }
 
 function announce(message: string): void {
@@ -188,14 +227,24 @@ function announce(message: string): void {
   }, 20);
 }
 
-function syncMuteUI(): void {
-  const muted = sound.isMuted();
-  soundOnIcon.toggleAttribute('hidden', muted);
-  soundOffIcon.toggleAttribute('hidden', !muted);
-  muteBtn.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
-  const label = muteBtn.querySelector('.btn-label');
-  if (label) {
-    label.textContent = muted ? 'Muted' : 'Sound';
+function syncAudioUI(): void {
+  const sfxMuted = sound.isMuted();
+  soundOnIcon.toggleAttribute('hidden', sfxMuted);
+  soundOffIcon.toggleAttribute('hidden', !sfxMuted);
+  muteBtn.setAttribute('aria-label', sfxMuted ? 'Unmute sound' : 'Mute sound');
+  const soundLabel = muteBtn.querySelector('.btn-label');
+  if (soundLabel) {
+    soundLabel.textContent = sfxMuted ? 'Muted' : 'Sound';
+  }
+
+  const effectiveMusicMuted = sfxMuted || musicMutedPref;
+  music.setMuted(effectiveMusicMuted);
+  musicOnIcon.toggleAttribute('hidden', effectiveMusicMuted);
+  musicOffIcon.toggleAttribute('hidden', !effectiveMusicMuted);
+  musicBtn.setAttribute('aria-label', effectiveMusicMuted ? 'Unmute music' : 'Mute music');
+  const musicLabel = musicBtn.querySelector('.btn-label');
+  if (musicLabel) {
+    musicLabel.textContent = effectiveMusicMuted ? 'Off' : 'Music';
   }
 }
 
@@ -273,6 +322,7 @@ function syncUI(force = false): void {
     hudShopBtn.hidden = state.phase === 'playing';
 
     if (state.phase === 'gameover') {
+      music.setPaused(true);
       const reason = getGameOverReason();
       gameOverReasonEl.textContent = reason;
       newBestNoteEl.hidden = !state.newBestAchieved;
@@ -289,13 +339,17 @@ function syncUI(force = false): void {
         }
       }, 60);
     } else if (state.phase === 'paused') {
+      music.setPaused(true);
       announce('Game paused.');
+    } else if (state.phase === 'playing') {
+      music.setPaused(false);
     }
   }
 }
 
 function beginRun(): void {
   sound.unlock();
+  music.unlock();
   if (shop.isOpen()) {
     shop.close();
   }
@@ -313,13 +367,18 @@ function beginRun(): void {
     equippedAccessory: profile.equippedAccessory,
     equippedSkin: profile.equippedSkin,
     startingPowerUps,
+    initialBiome: devInitialBiome,
   });
+
+  music.setBiome(state.biome);
+  music.setSpeedRatio(1);
+  music.start();
 
   if (document.activeElement instanceof HTMLElement) {
     document.activeElement.blur();
   }
   syncUI(true);
-  announce('Game started. Swipe up or tap to jump, swipe down to dive.');
+  announce('Game started. Jump over rocks, dive under logs, swipe up or down.');
 }
 
 function openShop(): void {
@@ -341,14 +400,31 @@ function handleTogglePause(): void {
   }
 }
 
+function handleToggleMusic(): void {
+  musicMutedPref = !musicMutedPref;
+  saveFlag(MUSIC_MUTED_KEY, musicMutedPref);
+  if (!musicMutedPref && sound.isMuted()) {
+    sound.setMuted(false);
+    saveFlag(MUTED_KEY, false);
+  }
+  if (!musicMutedPref) {
+    music.unlock();
+    if (state.phase === 'playing') {
+      music.start();
+    }
+  }
+  syncAudioUI();
+}
+
 function handleToggleMute(): void {
   const next = !sound.isMuted();
   sound.setMuted(next);
-  saveMuted(next);
+  saveFlag(MUTED_KEY, next);
   if (!next) {
     sound.unlock();
+    music.unlock();
   }
-  syncMuteUI();
+  syncAudioUI();
 }
 
 const draw = (): void => {
@@ -366,6 +442,14 @@ const loop = new GameLoop({
     const cam = computeCamera(stageSize.width, stageSize.height);
     const prevBest = state.bestScore;
     const events = stepGame(state, dt, Math.random, cam.worldWidth);
+
+    music.setBiome(state.biome);
+    const speedRatio =
+      1 +
+      ((state.riverSpeed - GAME_CONFIG.baseSpeed) /
+        (GAME_CONFIG.maxSpeed - GAME_CONFIG.baseSpeed)) *
+        0.12;
+    music.setSpeedRatio(speedRatio);
 
     let profileDirty = false;
     if (state.runFood > lastRunFood) {
@@ -385,6 +469,9 @@ const loop = new GameLoop({
 
     if (events.length > 0) {
       sound.handleEvents(events);
+      if (events.includes('biome_change')) {
+        announce(`Entering ${state.biomeBannerText}!`);
+      }
     }
     syncUI();
   },
@@ -397,18 +484,17 @@ const resizeObserver = new ResizeObserver(() => {
 });
 resizeObserver.observe(canvas);
 
-// UI buttons
 playBtn.addEventListener('click', beginRun);
 retryBtn.addEventListener('click', beginRun);
 resumeBtn.addEventListener('click', handleTogglePause);
 restartFromPauseBtn.addEventListener('click', beginRun);
 pauseBtn.addEventListener('click', handleTogglePause);
+musicBtn.addEventListener('click', handleToggleMusic);
 muteBtn.addEventListener('click', handleToggleMute);
 hudShopBtn.addEventListener('click', openShop);
 startShopBtn.addEventListener('click', openShop);
 gameoverShopBtn.addEventListener('click', openShop);
 
-// Continuous touch / drag swipe + tap-to-jump on canvas
 canvas.addEventListener('pointerdown', (event) => {
   if (shop.isOpen()) {
     return;
@@ -474,7 +560,6 @@ canvas.addEventListener('pointercancel', (event) => {
   releaseDive(state);
 });
 
-// Keyboard controls (guarded while Shop dialog is open so native dialog keys behave cleanly)
 window.addEventListener('keydown', (event) => {
   if (shop.isOpen() || event.repeat) {
     return;
@@ -485,6 +570,10 @@ window.addEventListener('keydown', (event) => {
 
   if (code === 'KeyM') {
     handleToggleMute();
+    return;
+  }
+  if (code === 'KeyN') {
+    handleToggleMusic();
     return;
   }
 
@@ -543,7 +632,6 @@ window.addEventListener('keyup', (event) => {
   }
 });
 
-// Auto-pause when switching tabs mid-run
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && state.phase === 'playing') {
     togglePause(state);
@@ -552,7 +640,7 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-syncMuteUI();
+syncAudioUI();
 syncUI(true);
 draw();
 loop.start();

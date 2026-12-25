@@ -57,6 +57,9 @@ export class SoundEffects {
           case 'hit_rock':
             this.playHitRock(ctx);
             break;
+          case 'hit_ice':
+            this.playHitIce(ctx);
+            break;
           case 'collect_food':
             this.playFood(ctx);
             break;
@@ -243,6 +246,24 @@ export class SoundEffects {
     osc.stop(now + 0.16);
 
     this.playSplashBurst(ctx, 900, 0.16, 0.12);
+  }
+
+  private playHitIce(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1040, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.14);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.16, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.19);
+
+    this.playSplashBurst(ctx, 1800, 0.14, 0.09);
   }
 
   private playFood(ctx: AudioContext): void {

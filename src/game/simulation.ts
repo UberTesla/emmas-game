@@ -1,3 +1,4 @@
+import { BIOME_LABELS, getBiomeForScore, type BiomeId } from './biomes';
 import {
   FOOD_DEFS,
   type AccessoryId,
@@ -16,17 +17,18 @@ import type {
   GameEvent,
   GameState,
   Obstacle,
-  ObstacleClearance,
   ObstacleKind,
   Particle,
   PowerUpPickup,
   StartRunOptions,
 } from './types';
 
+export const RIVERBED_Y = 148;
+
 export const GAME_CONFIG = {
   fishX: 135,
-  swimY: 26,
-  diveY: 94,
+  swimY: 28,
+  diveY: 98,
   targetJumpApexY: -126,
   fishHalfWidth: 26,
   fishHalfHeight: 13,
@@ -38,17 +40,20 @@ export const GAME_CONFIG = {
   minDiveDuration: 0.72,
   maxDiveDuration: 1.15,
   diveBufferSeconds: 0.18,
-  baseSpeed: 235,
-  maxSpeed: 430,
-  speedRampPerSecond: 3.2,
+  baseSpeed: 240,
+  maxSpeed: 720,
+  speedPerSecond: 2.1,
+  speedPerScore: 2.6,
+  biomeTransitionSeconds: 3.8,
+  biomeBannerSeconds: 3.2,
   gameOverCooldownSeconds: 0.4,
   hitShakeSeconds: 0.25,
   maxParticles: 110,
   initialSpawnDelay: 1.05,
   initialFoodDelay: 0.85,
   initialPowerUpDelay: 11.5,
-  foodCollectRadius: 34,
-  powerUpCollectRadius: 38,
+  foodCollectRadius: 40,
+  powerUpCollectRadius: 40,
   invincibleAfterShieldBreak: 1.35,
   magnetBoostDuration: 10,
   goldenFrenzyDuration: 8,
@@ -128,6 +133,12 @@ export function createGameState(bestScoreOrProfile: number | Partial<PlayerProfi
     hitShakeTimer: 0,
     hitKind: null,
     hitClearance: null,
+    biome: 'forest',
+    prevBiome: 'forest',
+    biomeTransition: 1,
+    biomeBannerTimer: 0,
+    biomeBannerText: '',
+    shownIceHint: false,
     nextObstacleId: 1,
     nextPickupId: 1,
     spawnTimer: GAME_CONFIG.initialSpawnDelay,
@@ -136,8 +147,6 @@ export function createGameState(bestScoreOrProfile: number | Partial<PlayerProfi
     lastObstacleKind: null,
     lastObstacleWidth: 0,
     sameKindRun: 0,
-    lastClearance: null,
-    sameClearanceRun: 0,
     spawnedCount: 0,
     newBestAchieved: false,
     equippedAccessory,
@@ -174,11 +183,14 @@ export function startGame(state: GameState, options?: StartRunOptions): void {
     state.equippedSkin = options.equippedSkin;
   }
 
+  const initialScore = Math.max(0, Math.floor(options?.initialScore ?? 0));
+  const initialBiome: BiomeId = options?.initialBiome ?? getBiomeForScore(initialScore);
+
   state.phase = 'playing';
   state.elapsed = 0;
   state.distance = 0;
   state.riverSpeed = GAME_CONFIG.baseSpeed;
-  state.score = 0;
+  state.score = initialScore;
   state.runFood = 0;
   state.goldenCollected = 0;
   state.clearedLogs = 0;
@@ -188,6 +200,12 @@ export function startGame(state: GameState, options?: StartRunOptions): void {
   state.hitShakeTimer = 0;
   state.hitKind = null;
   state.hitClearance = null;
+  state.biome = initialBiome;
+  state.prevBiome = initialBiome;
+  state.biomeTransition = 1;
+  state.biomeBannerTimer = initialBiome !== 'forest' ? GAME_CONFIG.biomeBannerSeconds : 0;
+  state.biomeBannerText = BIOME_LABELS[initialBiome];
+  state.shownIceHint = false;
   state.nextObstacleId = 1;
   state.nextPickupId = 1;
   state.spawnTimer = GAME_CONFIG.initialSpawnDelay;
@@ -196,8 +214,6 @@ export function startGame(state: GameState, options?: StartRunOptions): void {
   state.lastObstacleKind = null;
   state.lastObstacleWidth = 0;
   state.sameKindRun = 0;
-  state.lastClearance = null;
-  state.sameClearanceRun = 0;
   state.spawnedCount = 0;
   state.newBestAchieved = false;
   state.fish = createFishState();
@@ -279,40 +295,30 @@ export function releaseDive(state: GameState): void {
   state.fish.diveHeld = false;
 }
 
+/**
+ * Natural river obstacle factory:
+ * - rocks sit solidly on the riverbed -> ALWAYS jump over
+ * - floating logs drift on the surface -> ALWAYS dive under
+ * - ice sheets float across frozen rapids -> ALWAYS jump hole-to-hole
+ */
 export function createObstacle(
   id: number,
   kind: ObstacleKind,
   spawnX: number,
   variant: 0 | 1,
-  clearance: ObstacleClearance = 'jump',
   showHint = false,
+  riverSpeed: number = GAME_CONFIG.baseSpeed,
 ): Obstacle {
-  if (clearance === 'dive') {
-    if (kind === 'log') {
-      return {
-        id,
-        kind,
-        clearance,
-        showHint,
-        x: spawnX,
-        width: variant === 0 ? 84 : 104,
-        heightAboveWater: 165,
-        depthBelowWater: 36,
-        bobPhase: (id * 1.37) % (Math.PI * 2),
-        variant,
-        cleared: false,
-      };
-    }
-
+  if (kind === 'rock') {
     return {
       id,
-      kind,
-      clearance,
+      kind: 'rock',
+      clearance: 'jump',
       showHint,
       x: spawnX,
-      width: variant === 0 ? 74 : 92,
-      heightAboveWater: 165,
-      depthBelowWater: 36,
+      width: variant === 0 ? 56 : 70,
+      heightAboveWater: variant === 0 ? 42 : 52,
+      depthBelowWater: RIVERBED_Y + 12,
       bobPhase: 0,
       variant,
       cleared: false,
@@ -322,29 +328,33 @@ export function createObstacle(
   if (kind === 'log') {
     return {
       id,
-      kind,
-      clearance,
+      kind: 'log',
+      clearance: 'dive',
       showHint,
       x: spawnX,
-      width: variant === 0 ? 74 : 96,
-      heightAboveWater: variant === 0 ? 24 : 28,
-      depthBelowWater: 240,
+      width: variant === 0 ? 96 : 124,
+      heightAboveWater: 145,
+      depthBelowWater: 34,
       bobPhase: (id * 1.37) % (Math.PI * 2),
       variant,
       cleared: false,
     };
   }
 
+  // Ice sheet in Frozen River biome — scaled to remain jumpable from hole to hole
+  const iceWidth = Math.round(
+    Math.min(235, Math.max(115, riverSpeed * (variant === 0 ? 0.34 : 0.44))),
+  );
   return {
     id,
-    kind,
-    clearance,
+    kind: 'ice',
+    clearance: 'jump',
     showHint,
     x: spawnX,
-    width: variant === 0 ? 48 : 60,
-    heightAboveWater: variant === 0 ? 44 : 54,
-    depthBelowWater: 240,
-    bobPhase: 0,
+    width: iceWidth,
+    heightAboveWater: 18,
+    depthBelowWater: RIVERBED_Y + 12,
+    bobPhase: (id * 0.9) % (Math.PI * 2),
     variant,
     cleared: false,
   };
@@ -393,8 +403,8 @@ export function checkObstacleCollision(fish: FishState, obstacle: Obstacle): boo
   const fishTop = fish.y - fishInsetY;
   const fishBottom = fish.y + fishInsetY;
 
-  const obsSideInset = obstacle.kind === 'rock' ? 7 : 6;
-  const obsTopInset = obstacle.kind === 'rock' ? 6 : 4;
+  const obsSideInset = obstacle.kind === 'rock' ? 9 : obstacle.kind === 'ice' ? 8 : 6;
+  const obsTopInset = obstacle.kind === 'rock' ? 6 : obstacle.kind === 'ice' ? 3 : 4;
   const obsLeft = obstacle.x - obstacle.width / 2 + obsSideInset;
   const obsRight = obstacle.x + obstacle.width / 2 - obsSideInset;
   const obsTop = -obstacle.heightAboveWater + obsTopInset;
@@ -406,6 +416,21 @@ export function checkObstacleCollision(fish: FishState, obstacle: Obstacle): boo
     fishBottom > obsTop &&
     fishTop < obsBottom
   );
+}
+
+export function isFoodPositionSafe(x: number, y: number, obstacles: Obstacle[]): boolean {
+  const padX = 34;
+  const padY = 26;
+  for (const obs of obstacles) {
+    const left = obs.x - obs.width / 2 - padX;
+    const right = obs.x + obs.width / 2 + padX;
+    const top = -obs.heightAboveWater - padY;
+    const bottom = obs.depthBelowWater + padY;
+    if (x > left && x < right && y > top && y < bottom) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function pushParticle(state: GameState, particle: Particle): void {
@@ -546,30 +571,33 @@ function advanceParticlesAndLabels(state: GameState, dt: number): void {
   }
 }
 
-function pickNextObstacleKind(state: GameState, randomFn: () => number): ObstacleKind {
-  if (state.lastObstacleKind === null) {
-    return randomFn() < 0.5 ? 'log' : 'rock';
-  }
-  if (state.sameKindRun >= 2) {
-    return state.lastObstacleKind === 'log' ? 'rock' : 'log';
-  }
-  return randomFn() < 0.5 ? 'log' : 'rock';
-}
-
-function pickNextClearance(
+function pickNextObstacleKind(
   state: GameState,
   randomFn: () => number,
-): { clearance: ObstacleClearance; showHint: boolean } {
+): { kind: ObstacleKind; showHint: boolean } {
+  if (state.biome === 'ice') {
+    const showHint = !state.shownIceHint;
+    if (showHint) {
+      state.shownIceHint = true;
+    }
+    return { kind: 'ice', showHint };
+  }
+
+  // Natural onboarding: Rock (jump over) first, Floating Log (dive under) second
   if (state.spawnedCount === 0) {
-    return { clearance: 'jump', showHint: true };
+    return { kind: 'rock', showHint: true };
   }
   if (state.spawnedCount === 1) {
-    return { clearance: 'dive', showHint: true };
+    return { kind: 'log', showHint: true };
   }
-  if (state.sameClearanceRun >= 2 && state.lastClearance !== null) {
-    return { clearance: state.lastClearance === 'jump' ? 'dive' : 'jump', showHint: false };
+
+  if (state.lastObstacleKind === 'rock' && state.sameKindRun >= 2) {
+    return { kind: 'log', showHint: false };
   }
-  return { clearance: randomFn() < 0.5 ? 'jump' : 'dive', showHint: false };
+  if (state.lastObstacleKind === 'log' && state.sameKindRun >= 2) {
+    return { kind: 'rock', showHint: false };
+  }
+  return { kind: randomFn() < 0.5 ? 'rock' : 'log', showHint: false };
 }
 
 function pickFoodKind(state: GameState, randomFn: () => number): FoodKind {
@@ -599,6 +627,48 @@ function pickPowerUpKind(randomFn: () => number): PowerUpKind {
   return 'golden_frenzy';
 }
 
+function spawnGuidedFoodForObstacle(
+  state: GameState,
+  obs: Obstacle,
+  randomFn: () => number,
+): void {
+  const count = 3;
+  for (let i = 0; i < count; i += 1) {
+    const offset = (i - 1) * 38;
+    const fx = obs.x + offset;
+    let fy: number;
+
+    if (obs.clearance === 'jump') {
+      const arch = i === 1 ? -14 : 6;
+      fy = -obs.heightAboveWater - 46 + arch;
+    } else {
+      fy = GAME_CONFIG.diveY + 8;
+    }
+
+    const kind =
+      i === 1 && (randomFn() < 0.16 + state.upgrades.goldenLuck * 0.04 || state.activePowerUps.goldenFrenzyTimer > 0)
+        ? 'golden'
+        : pickFoodKind(state, randomFn);
+
+    state.foodItems.push(createFoodItem(state.nextPickupId, kind, fx, fy));
+    state.nextPickupId += 1;
+  }
+}
+
+function nudgeFoodClearOfObstacle(food: FoodItem, obs: Obstacle): void {
+  const padX = 52;
+  const padY = 26;
+  const left = obs.x - obs.width / 2 - padX;
+  const right = obs.x + obs.width / 2 + padX;
+  const top = -obs.heightAboveWater - padY;
+  const bottom = obs.depthBelowWater + padY;
+
+  if (food.x > left && food.x < right && food.baseY > top && food.baseY < bottom) {
+    food.baseY = obs.clearance === 'jump' ? -obs.heightAboveWater - 48 : GAME_CONFIG.diveY + 8;
+    food.y = food.baseY;
+  }
+}
+
 function spawnFoodTrail(
   state: GameState,
   spawnEdgeX: number,
@@ -606,39 +676,44 @@ function spawnFoodTrail(
   forcedGolden = false,
 ): void {
   const baseX = Math.max(spawnEdgeX, 640) + 70;
-  const laneRoll = randomFn();
-  const isAirArc = laneRoll < 0.35;
-  const isDivePocket = !isAirArc && laneRoll < 0.65;
-  const count = forcedGolden ? 1 : 1 + Math.floor(randomFn() * 3);
+  const count = forcedGolden ? 1 : 2 + Math.floor(randomFn() * 2);
 
   for (let i = 0; i < count; i += 1) {
-    const kind = forcedGolden ? 'golden' : pickFoodKind(state, randomFn);
     const fx = baseX + i * 38;
-    let fy = GAME_CONFIG.swimY - 4;
-    if (isAirArc) {
-      const arcOffset = count === 1 ? 0 : Math.abs(i - (count - 1) / 2);
-      fy = -68 + arcOffset * 20;
-    } else if (isDivePocket) {
-      fy = GAME_CONFIG.diveY - 4;
-    }
+    let fy = GAME_CONFIG.swimY - 2;
+
     for (const obs of state.obstacles) {
-      if (Math.abs(fx - obs.x) < obs.width * 0.55 + 32) {
+      if (Math.abs(fx - obs.x) < obs.width / 2 + 52) {
         fy =
           obs.clearance === 'jump'
-            ? Math.min(fy, -obs.heightAboveWater - 36)
-            : Math.max(fy, GAME_CONFIG.diveY - 2);
+            ? -obs.heightAboveWater - 48
+            : GAME_CONFIG.diveY + 8;
       }
     }
+
+    if (!isFoodPositionSafe(fx, fy, state.obstacles)) {
+      continue;
+    }
+
+    const kind = forcedGolden ? 'golden' : pickFoodKind(state, randomFn);
     state.foodItems.push(createFoodItem(state.nextPickupId, kind, fx, fy));
     state.nextPickupId += 1;
   }
 }
 
-function computeSpawnDelay(riverSpeed: number, lastWidth: number, randomFn: () => number): number {
-  const minGapPx = riverSpeed * 1.12 + lastWidth;
-  const minTime = minGapPx / riverSpeed;
-  const extraTime = randomFn() * 0.55;
-  return minTime + extraTime;
+function computeSpawnDelay(
+  obstacle: Obstacle,
+  riverSpeed: number,
+  randomFn: () => number,
+): number {
+  if (obstacle.kind === 'ice') {
+    // Open water hole between consecutive ice sheets
+    const holeTime = 0.68 + randomFn() * 0.34;
+    return holeTime + obstacle.width / riverSpeed;
+  }
+  const gapTime = Math.max(0.76, 1.1 - (riverSpeed - GAME_CONFIG.baseSpeed) * 0.00065);
+  const extraTime = randomFn() * 0.45;
+  return gapTime + extraTime + obstacle.width / riverSpeed;
 }
 
 function lerp(current: number, target: number, factor: number): number {
@@ -733,14 +808,25 @@ export function stepGame(
     return events;
   }
 
-  // Playing phase
+  // Playing phase: escalating speed curve so runs grow exciting and don't last forever
   state.elapsed += dt;
   state.riverSpeed = Math.min(
     GAME_CONFIG.maxSpeed,
-    GAME_CONFIG.baseSpeed + state.elapsed * GAME_CONFIG.speedRampPerSecond,
+    GAME_CONFIG.baseSpeed +
+      state.elapsed * GAME_CONFIG.speedPerSecond +
+      state.score * GAME_CONFIG.speedPerScore,
   );
   state.distance += state.riverSpeed * dt;
   state.hitShakeTimer = Math.max(0, state.hitShakeTimer - dt);
+
+  // Smooth biome transition & banner countdown
+  if (state.biomeTransition < 1) {
+    state.biomeTransition = Math.min(
+      1,
+      state.biomeTransition + dt / GAME_CONFIG.biomeTransitionSeconds,
+    );
+  }
+  state.biomeBannerTimer = Math.max(0, state.biomeBannerTimer - dt);
 
   const active = state.activePowerUps;
   active.invincibleTimer = Math.max(0, active.invincibleTimer - dt);
@@ -749,7 +835,7 @@ export function stepGame(
 
   const fish = state.fish;
   const agilityBoost = 1 + state.upgrades.finPower * 0.04;
-  const speedBonus = (state.riverSpeed - GAME_CONFIG.baseSpeed) * 0.025;
+  const speedBonus = (state.riverSpeed - GAME_CONFIG.baseSpeed) * 0.02;
   fish.tailPhase += dt * (fish.inAir ? 15 : fish.diving ? 21 : 12 + speedBonus) * agilityBoost;
   fish.scaleSquash = lerp(fish.scaleSquash, 0, dt * 10);
 
@@ -760,7 +846,6 @@ export function stepGame(
     fish.diveBufferTimer = Math.max(0, fish.diveBufferTimer - dt);
   }
 
-  // Launch jump when buffered and fish is in water (including right out of a dive)
   if (!fish.inAir && fish.jumpBufferTimer > 0) {
     const fromDeepWater = fish.y > GAME_CONFIG.swimY + 12;
     fish.diving = false;
@@ -858,24 +943,32 @@ export function stepGame(
     }
   }
 
-  // Spawn obstacles
+  // Spawn obstacles & guided safe food arcs
   state.spawnTimer -= dt;
   if (state.spawnTimer <= 0) {
-    const kind = pickNextObstacleKind(state, randomFn);
-    const { clearance, showHint } = pickNextClearance(state, randomFn);
+    const { kind, showHint } = pickNextObstacleKind(state, randomFn);
     const variant: 0 | 1 = randomFn() < 0.5 ? 0 : 1;
-    const spawnX = Math.max(spawnEdgeX, 640) + 80;
+    const spawnX = Math.max(spawnEdgeX, 640) + 110;
     const obstacle = createObstacle(
       state.nextObstacleId,
       kind,
       spawnX,
       variant,
-      clearance,
       showHint,
+      state.riverSpeed,
     );
     state.nextObstacleId += 1;
     state.spawnedCount += 1;
     state.obstacles.push(obstacle);
+
+    for (const existingFood of state.foodItems) {
+      nudgeFoodClearOfObstacle(existingFood, obstacle);
+    }
+
+    // Place a friendly food arc over rocks/ice or along dive lane under floating logs
+    if (randomFn() < 0.55 || active.goldenFrenzyTimer > 0) {
+      spawnGuidedFoodForObstacle(state, obstacle, randomFn);
+    }
 
     if (state.lastObstacleKind === kind) {
       state.sameKindRun += 1;
@@ -883,33 +976,28 @@ export function stepGame(
       state.lastObstacleKind = kind;
       state.sameKindRun = 1;
     }
-
-    if (state.lastClearance === clearance) {
-      state.sameClearanceRun += 1;
-    } else {
-      state.lastClearance = clearance;
-      state.sameClearanceRun = 1;
-    }
-
     state.lastObstacleWidth = obstacle.width;
-    state.spawnTimer = computeSpawnDelay(state.riverSpeed, obstacle.width, randomFn);
+    state.spawnTimer = computeSpawnDelay(obstacle, state.riverSpeed, randomFn);
   }
 
-  // Spawn fish food trails
+  // Spawn open-gap fish food trails safely away from obstacles
   state.foodSpawnTimer -= dt;
-  if (state.foodSpawnTimer <= 0) {
+  if (state.foodSpawnTimer <= 0 && (state.spawnTimer > 0.45 || active.goldenFrenzyTimer > 0)) {
     spawnFoodTrail(state, spawnEdgeX, randomFn, false);
-    const baseDelay = active.goldenFrenzyTimer > 0 ? 0.65 : 1.25;
-    state.foodSpawnTimer = baseDelay + randomFn() * 0.75;
+    const baseDelay = active.goldenFrenzyTimer > 0 ? 0.65 : 1.45;
+    state.foodSpawnTimer = baseDelay + randomFn() * 0.7;
   }
 
-  // Spawn live power-up bubbles
+  // Spawn live power-up bubbles in safe open spots
   state.powerUpSpawnTimer -= dt;
   if (state.powerUpSpawnTimer <= 0) {
     const kind = pickPowerUpKind(randomFn);
     const spawnX = Math.max(spawnEdgeX, 640) + 120;
     const lane = randomFn();
-    const spawnY = lane < 0.45 ? -58 : lane < 0.75 ? GAME_CONFIG.swimY - 2 : GAME_CONFIG.diveY - 6;
+    let spawnY = lane < 0.45 ? -58 : lane < 0.75 ? GAME_CONFIG.swimY - 2 : GAME_CONFIG.diveY - 6;
+    if (!isFoodPositionSafe(spawnX, spawnY, state.obstacles)) {
+      spawnY = -68;
+    }
     state.powerUpPickups.push(createPowerUpPickup(state.nextPickupId, kind, spawnX, spawnY));
     state.nextPickupId += 1;
     state.powerUpSpawnTimer = 14 + randomFn() * 5;
@@ -935,8 +1023,7 @@ export function stepGame(
       food.y = food.baseY;
     }
 
-    const hitDist = Math.hypot(fish.x - food.x, fish.y - food.y);
-    if (hitDist <= GAME_CONFIG.foodCollectRadius) {
+    if (Math.hypot(fish.x - food.x, fish.y - food.y) <= GAME_CONFIG.foodCollectRadius) {
       food.collected = true;
       state.runFood += food.value;
       if (food.kind === 'golden') {
@@ -1000,6 +1087,11 @@ export function stepGame(
         active.shieldCharges -= 1;
         active.invincibleTimer = GAME_CONFIG.invincibleAfterShieldBreak;
         state.hitShakeTimer = 0.2;
+        if (obs.kind === 'ice') {
+          fish.inAir = true;
+          fish.vy = -340;
+          fish.diving = false;
+        }
         spawnBubbles(state, fish.x, Math.max(10, fish.y), 14, randomFn);
         spawnSplash(state, fish.x, Math.min(0, fish.y), 10, 1.0, randomFn);
         pushLabel(state, fish.x + 8, Math.min(fish.y - 26, -24), 'SHIELD!', true, 'powerup');
@@ -1015,7 +1107,9 @@ export function stepGame(
         state.hitShakeTimer = GAME_CONFIG.hitShakeSeconds;
         spawnSplash(state, fish.x, Math.min(0, fish.y), 18, 1.35, randomFn);
         spawnBubbles(state, fish.x, Math.max(10, fish.y), 6, randomFn);
-        events.push(obs.kind === 'log' ? 'hit_log' : 'hit_rock');
+        events.push(
+          obs.kind === 'log' ? 'hit_log' : obs.kind === 'ice' ? 'hit_ice' : 'hit_rock',
+        );
         break;
       }
     }
@@ -1031,7 +1125,18 @@ export function stepGame(
       }
       events.push('score');
 
-      // Shield Armor recharge (Lv 2+)
+      // Check smooth biome transition every 50 points
+      const nextBiome = getBiomeForScore(state.score);
+      if (nextBiome !== state.biome) {
+        state.prevBiome = state.biome;
+        state.biome = nextBiome;
+        state.biomeTransition = 0;
+        state.biomeBannerTimer = GAME_CONFIG.biomeBannerSeconds;
+        state.biomeBannerText = BIOME_LABELS[nextBiome];
+        state.spawnTimer = Math.max(state.spawnTimer, 1.35);
+        events.push('biome_change');
+      }
+
       const rechargeTarget = SHIELD_RECHARGE_CLEARS[Math.min(3, state.upgrades.shieldStart)];
       if (rechargeTarget > 0 && active.shieldCharges === 0) {
         active.shieldRechargeProgress += 1;
@@ -1043,14 +1148,12 @@ export function stepGame(
         }
       }
 
-      // Agile Fins bonus fish food every 5 clears
       if (state.upgrades.finPower > 0 && state.score % 5 === 0) {
         const bonus = state.upgrades.finPower;
         state.runFood += bonus;
         pushLabel(state, fish.x - 10, fish.y - 42, `+${bonus} FOOD`, false, 'gold');
       }
 
-      // Guaranteed celebratory Golden Fish Food every 10 cleared obstacles
       const isMilestone = state.score > 0 && state.score % 10 === 0;
       const labelY = obs.clearance === 'dive' ? fish.y - 24 : Math.min(fish.y - 26, -34);
       if (isMilestone) {
@@ -1071,7 +1174,7 @@ export function stepGame(
       }
     }
 
-    if (obs.x + obs.width < -120) {
+    if (obs.x + obs.width < -140) {
       state.obstacles.splice(i, 1);
     }
   }
