@@ -123,6 +123,11 @@ export interface StartRunOptions {
   startingPowerUps?: Partial<Record<PowerUpKind, boolean>>;
   initialBiome?: BiomeId;
   initialScore?: number;
+  startingLives?: number;
+  debugInvincible?: boolean;
+  biomeLocked?: boolean;
+  debugSpeedOverride?: number | null;
+  debugShowHitboxes?: boolean;
 }
 
 export interface GameState {
@@ -132,6 +137,12 @@ export interface GameState {
   riverSpeed: number;
   score: number;
   bestScore: number;
+  lives: number;
+  startingLives: number;
+  debugInvincible: boolean;
+  biomeLocked: boolean;
+  debugSpeedOverride: number | null;
+  debugShowHitboxes: boolean;
   runFood: number;
   goldenCollected: number;
   clearedLogs: number;

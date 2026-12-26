@@ -436,3 +436,19 @@ export function consumeQueuedPowerUps(profile: PlayerProfile): Record<PowerUpKin
   }
   return used;
 }
+
+export function unlockAllInProfile(profile: PlayerProfile): void {
+  profile.unlockedAccessories = ACCESSORY_LIST.map((a) => a.id);
+  profile.unlockedSkins = FISH_SKIN_LIST.map((s) => s.id);
+  profile.upgrades = {
+    magnet: 3,
+    goldenLuck: 3,
+    shieldStart: 3,
+    finPower: 3,
+  };
+  profile.powerUps = {
+    shield: Math.max(profile.powerUps.shield, 3),
+    magnet_boost: Math.max(profile.powerUps.magnet_boost, 3),
+    golden_frenzy: Math.max(profile.powerUps.golden_frenzy, 3),
+  };
+}

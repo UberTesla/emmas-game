@@ -6,7 +6,7 @@ import {
   drawOnboardingHint,
   drawRiverRock,
 } from './obstacles-render';
-import { GAME_CONFIG, RIVERBED_Y } from './simulation';
+import { GAME_CONFIG, RIVERBED_Y, getFishHitbox, getObstacleHitbox } from './simulation';
 import type { FoodItem, GameState, PowerUpPickup } from './types';
 
 export interface Camera {
@@ -807,7 +807,7 @@ function drawFishAccessory(
   ctx.restore();
 }
 
-function drawFish(ctx: CanvasRenderingContext2D, state: GameState): void {
+function drawFish(ctx: CanvasRenderingContext2D, state: GameState, reducedMotion: boolean): void {
   const fish = state.fish;
   const skin = FISH_SKINS[state.equippedSkin].palette;
   const active = state.activePowerUps;
@@ -820,6 +820,29 @@ function drawFish(ctx: CanvasRenderingContext2D, state: GameState): void {
     ctx.beginPath();
     ctx.ellipse(fish.x, 3, 26 * factor, 5.5 * factor, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
+  }
+
+  if (state.debugInvincible) {
+    const pulse = reducedMotion ? 1 : 1 + Math.sin(state.elapsed * 5.2) * 0.06;
+    const auraRadius = 42 * pulse;
+    const auraGrad = ctx.createRadialGradient(fish.x, fish.y - 2, 10, fish.x, fish.y - 2, auraRadius + 6);
+    auraGrad.addColorStop(0, 'rgba(255, 240, 160, 0.28)');
+    auraGrad.addColorStop(0.55, 'rgba(98, 232, 214, 0.22)');
+    auraGrad.addColorStop(1, 'rgba(98, 232, 214, 0)');
+    ctx.save();
+    ctx.fillStyle = auraGrad;
+    ctx.beginPath();
+    ctx.arc(fish.x, fish.y - 2, auraRadius + 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(255, 224, 102, 0.85)';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([8, 6]);
+    const rot = reducedMotion ? 0 : state.elapsed * 1.4;
+    ctx.beginPath();
+    ctx.arc(fish.x, fish.y - 2, auraRadius - 3, rot, rot + Math.PI * 2);
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -1151,6 +1174,33 @@ function drawSwipeCue(ctx: CanvasRenderingContext2D, cue: SwipeCue): void {
   ctx.restore();
 }
 
+function drawDebugHitboxes(ctx: CanvasRenderingContext2D, state: GameState): void {
+  ctx.save();
+  ctx.lineWidth = 1.8;
+
+  for (const obs of state.obstacles) {
+    const box = getObstacleHitbox(obs);
+    ctx.fillStyle = 'rgba(217, 56, 41, 0.16)';
+    ctx.strokeStyle = '#d93829';
+    ctx.fillRect(box.left, box.top, box.right - box.left, box.bottom - box.top);
+    ctx.strokeRect(box.left, box.top, box.right - box.left, box.bottom - box.top);
+  }
+
+  const fishBox = getFishHitbox(state.fish);
+  ctx.fillStyle = 'rgba(0, 210, 155, 0.2)';
+  ctx.strokeStyle = '#00d29b';
+  ctx.fillRect(fishBox.left, fishBox.top, fishBox.right - fishBox.left, fishBox.bottom - fishBox.top);
+  ctx.strokeRect(fishBox.left, fishBox.top, fishBox.right - fishBox.left, fishBox.bottom - fishBox.top);
+
+  ctx.setLineDash([5, 4]);
+  ctx.strokeStyle = 'rgba(255, 224, 102, 0.7)';
+  ctx.beginPath();
+  ctx.arc(state.fish.x, state.fish.y, GAME_CONFIG.foodCollectRadius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
 export function renderGame(
   ctx: CanvasRenderingContext2D,
   state: GameState,
@@ -1199,7 +1249,7 @@ export function renderGame(
     drawPowerUpPickup(ctx, pickup, state.elapsed);
   }
 
-  drawFish(ctx, state);
+  drawFish(ctx, state, options.reducedMotion);
   drawWaterSurface(ctx, state, cam, options);
   drawWeather(ctx, state, cam, palette, skyHeight, options.reducedMotion);
 
@@ -1209,6 +1259,10 @@ export function renderGame(
 
   drawParticles(ctx, state);
   drawFloatingLabels(ctx, state);
+
+  if (state.debugShowHitboxes) {
+    drawDebugHitboxes(ctx, state);
+  }
 
   ctx.restore();
 

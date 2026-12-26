@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta
+      name="description"
+      content="Emma's Game Debug Sandbox — adjust Fish Food, lives, invincibility, biome, speed, power-ups, and hitboxes without affecting the main save."
+    />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#78c3dc" />
+    <link rel="icon" type="image/svg+xml" href="../icon.svg" />
+    <link rel="apple-touch-icon" href="../icon.svg" />
+    <title>Emma's Game — Debug</title>
+  </head>
+  <body>
+    <main id="game-shell">
+      <canvas id="game-canvas" aria-label="Emma's Game debug river stage">
+        Emma's Game requires a browser with HTML5 canvas support.
+      </canvas>
+
+      <header class="hud-bar" aria-label="Game status and controls">
+        <div class="hud-left">
+          <div class="score-cluster" aria-label="Scoreboard">
+            <div class="score-chip">
+              <span class="score-label">Score</span>
+              <span id="score-value" class="score-value">0</span>
+            </div>
+            <div class="score-chip score-chip-best">
+              <span class="score-label">Best</span>
+              <span id="best-value" class="score-value">0</span>
+            </div>
+            <div class="score-chip score-chip-food" aria-label="Fish food balance">
+              <svg class="food-hud-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M12 2.5 14.9 8.4l6.5.9-4.7 4.6 1.1 6.5L12 17.3l-5.8 3.1 1.1-6.5L2.6 9.3l6.5-.9Z"
+                  fill="#f5b82e"
+                  stroke="#854f08"
+                  stroke-width="1.6"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span id="food-value" class="score-value">0</span>
+            </div>
+            <div id="lives-chip" class="score-chip score-chip-lives" aria-label="Lives remaining">
+              <svg class="lives-hud-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M12 20.6s-7.4-4.7-9.2-9.2C1.6 8.3 3.4 4.8 6.9 4.8c2 0 3.5 1.1 5.1 2.9 1.6-1.8 3.1-2.9 5.1-2.9 3.5 0 5.3 3.5 4.1 6.6-1.8 4.5-9.2 9.2-9.2 9.2Z"
+                  fill="#d9534f"
+                  stroke="#7b1e1b"
+                  stroke-width="1.6"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span id="lives-value" class="score-value">1</span>
+            </div>
+          </div>
+
+          <div id="active-powerups" class="active-powerups" aria-label="Active power-ups" hidden></div>
+        </div>
+
+        <div class="hud-controls">
+          <button
+            id="debug-toggle-btn"
+            class="hud-btn hud-btn-debug"
+            type="button"
+            aria-expanded="false"
+            aria-controls="debug-panel"
+            aria-label="Toggle debug panel"
+          >
+            <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M14.7 6.3a4 4 0 0 0-5.4 5.4l-5 5a1.5 1.5 0 0 0 2.1 2.1l5-5a4 4 0 0 0 5.4-5.4l-2.3 2.3-2.1-2.1 2.3-2.3Z"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span class="btn-label">Debug</span>
+          </button>
+
+          <button id="hud-shop-btn" class="hud-btn" type="button" aria-label="Open River Shop">
+            <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M4 9h16l-1.2 10H5.2L4 9Zm2-4h12l2 4H4l2-4Z"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span class="btn-label">Shop</span>
+          </button>
+
+          <button id="pause-btn" class="hud-btn" type="button" hidden>
+            <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="6" y="5" width="4" height="14" rx="1.2" fill="currentColor" />
+              <rect x="14" y="5" width="4" height="14" rx="1.2" fill="currentColor" />
+            </svg>
+            <span class="btn-label">Pause</span>
+          </button>
+
+          <button id="music-btn" class="hud-btn" type="button" aria-label="Mute music">
+            <svg class="btn-icon icon-music-on" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M9 18V6l11-2v12"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <circle cx="6.5" cy="18" r="2.5" fill="currentColor" />
+              <circle cx="17.5" cy="16" r="2.5" fill="currentColor" />
+            </svg>
+            <svg class="btn-icon icon-music-off" viewBox="0 0 24 24" aria-hidden="true" hidden>
+              <path
+                d="M9 18V6l11-2v12"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                opacity="0.45"
+              />
+              <path d="m4 4 16 16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+            </svg>
+            <span class="btn-label">Music</span>
+          </button>
+
+          <button id="mute-btn" class="hud-btn" type="button" aria-label="Mute sound">
+            <svg class="btn-icon icon-sound-on" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M11 5 6 9H3v6h3l5 4V5Z" fill="currentColor" />
+              <path
+                d="M15.5 8.5a5 5 0 0 1 0 7M18.3 5.7a9 9 0 0 1 0 12.6"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+            </svg>
+            <svg class="btn-icon icon-sound-off" viewBox="0 0 24 24" aria-hidden="true" hidden>
+              <path d="M11 5 6 9H3v6h3l5 4V5Z" fill="currentColor" />
+              <path
+                d="m16 9 5 6m0-6-5 6"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+            </svg>
+            <span class="btn-label">Sound</span>
+          </button>
+        </div>
+      </header>
+
+      <section id="start-overlay" class="overlay-card" aria-labelledby="title-heading">
+        <h1 id="title-heading" class="overlay-title">Emma's Game</h1>
+        <p class="overlay-subtitle">
+          Jump over river rocks, dive under floating logs, leap across frozen ice holes, and grab Golden Fish Food!
+        </p>
+        <p class="overlay-hint">
+          <strong>Swipe ↑</strong> or <strong>tap</strong> to jump, <strong>swipe ↓</strong> to dive
+          (lift or keep your finger down). Keys: <kbd>Space</kbd> / <kbd>↑</kbd> / <kbd>↓</kbd>.
+        </p>
+        <div class="overlay-actions">
+          <button id="play-btn" class="primary-btn" type="button">Play</button>
+          <button id="start-shop-btn" class="secondary-btn" type="button">Shop</button>
+        </div>
+      </section>
+
+      <section id="pause-overlay" class="overlay-card" aria-labelledby="pause-heading" hidden>
+        <h2 id="pause-heading" class="overlay-heading">Paused</h2>
+        <p class="overlay-subtitle">Take a breath — the river will wait.</p>
+        <div class="overlay-actions">
+          <button id="resume-btn" class="primary-btn" type="button">Resume</button>
+          <button id="restart-from-pause-btn" class="secondary-btn" type="button">Restart</button>
+        </div>
+      </section>
+
+      <section
+        id="gameover-overlay"
+        class="overlay-card"
+        aria-labelledby="gameover-heading"
+        hidden
+      >
+        <h2 id="gameover-heading" class="overlay-heading">Splash!</h2>
+        <p id="gameover-reason" class="overlay-subtitle">Bonked an obstacle in the river.</p>
+        <p id="new-best-note" class="new-best-note" hidden>New best score!</p>
+        <dl class="summary-grid">
+          <div class="summary-item">
+            <dt>Score</dt>
+            <dd id="final-score">0</dd>
+          </div>
+          <div class="summary-item">
+            <dt>Best</dt>
+            <dd id="final-best">0</dd>
+          </div>
+          <div class="summary-item">
+            <dt>Food</dt>
+            <dd id="final-food">+0</dd>
+          </div>
+          <div class="summary-item">
+            <dt>Bank</dt>
+            <dd id="final-bank">0</dd>
+          </div>
+        </dl>
+        <div class="overlay-actions">
+          <button id="retry-btn" class="primary-btn" type="button">Play Again</button>
+          <button id="gameover-shop-btn" class="secondary-btn" type="button">Shop</button>
+        </div>
+      </section>
+
+      <dialog id="shop-dialog" class="shop-dialog" closedby="any" aria-labelledby="shop-title">
+        <div class="shop-header">
+          <h1 id="shop-title" class="shop-title">River Shop</h1>
+          <div class="shop-header-right">
+            <div class="score-chip score-chip-food" aria-label="Fish food balance">
+              <svg class="food-hud-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M12 2.5 14.9 8.4l6.5.9-4.7 4.6 1.1 6.5L12 17.3l-5.8 3.1 1.1-6.5L2.6 9.3l6.5-.9Z"
+                  fill="#f5b82e"
+                  stroke="#854f08"
+                  stroke-width="1.6"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span id="shop-balance" class="score-value">0</span>
+            </div>
+            <button id="shop-close-btn" class="hud-btn shop-close-btn" type="button" aria-label="Close shop">
+              <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="shop-tablist" role="tablist" aria-label="Shop categories">
+          <button id="tab-hats" class="shop-tab" type="button" role="tab" aria-selected="true" tabindex="0">
+            Hats
+          </button>
+          <button id="tab-colors" class="shop-tab" type="button" role="tab" aria-selected="false" tabindex="-1">
+            Colors
+          </button>
+          <button id="tab-powerups" class="shop-tab" type="button" role="tab" aria-selected="false" tabindex="-1">
+            Power-Ups
+          </button>
+          <button id="tab-upgrades" class="shop-tab" type="button" role="tab" aria-selected="false" tabindex="-1">
+            Upgrades
+          </button>
+        </div>
+
+        <div class="shop-panels">
+          <div role="tabpanel" aria-labelledby="tab-hats">
+            <div id="shop-hats-grid" class="shop-grid"></div>
+          </div>
+          <div role="tabpanel" aria-labelledby="tab-colors" hidden>
+            <div id="shop-colors-grid" class="shop-grid"></div>
+          </div>
+          <div role="tabpanel" aria-labelledby="tab-powerups" hidden>
+            <div id="shop-powerups-grid" class="shop-grid"></div>
+          </div>
+          <div role="tabpanel" aria-labelledby="tab-upgrades" hidden>
+            <div id="shop-upgrades-grid" class="shop-grid"></div>
+          </div>
+        </div>
+      </dialog>
+
+      <div
+        id="sr-announcer"
+        class="visually-hidden"
+        aria-live="polite"
+        aria-atomic="true"
+      ></div>
+    </main>
+    <script type="module" src="../src/debug.ts"></script>
+  </body>
+</html>

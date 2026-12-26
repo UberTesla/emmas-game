@@ -3,6 +3,7 @@
 Swim upstream as a river fish — jump over rocks seated on the riverbed, dive under floating logs, leap hole-to-hole across the Frozen River, collect tiers of Fish Food (**Golden** is the best!), enjoy retro chiptune music, and customize your fish in the **River Shop**.
 
 - **Live site:** https://ubertesla.github.io/emmas-game/
+- **Debug sandbox:** https://ubertesla.github.io/emmas-game/debug/ (isolated save; adjust money, lives, invincibility, biome, speed, power-ups, and hitboxes)
 - **Repository:** https://github.com/UberTesla/emmas-game
 
 ## Controls

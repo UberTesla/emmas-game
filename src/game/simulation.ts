@@ -1,4 +1,4 @@
-import { BIOME_LABELS, getBiomeForScore, type BiomeId } from './biomes';
+import { BIOME_LABELS, BIOME_ORDER, getBiomeForScore, type BiomeId } from './biomes';
 import {
   FOOD_DEFS,
   type AccessoryId,
@@ -124,6 +124,12 @@ export function createGameState(bestScoreOrProfile: number | Partial<PlayerProfi
     riverSpeed: GAME_CONFIG.baseSpeed,
     score: 0,
     bestScore,
+    lives: 1,
+    startingLives: 1,
+    debugInvincible: false,
+    biomeLocked: false,
+    debugSpeedOverride: null,
+    debugShowHitboxes: false,
     runFood: 0,
     goldenCollected: 0,
     clearedLogs: 0,
@@ -182,6 +188,25 @@ export function startGame(state: GameState, options?: StartRunOptions): void {
   if (options?.equippedSkin) {
     state.equippedSkin = options.equippedSkin;
   }
+  if (options?.debugInvincible !== undefined) {
+    state.debugInvincible = options.debugInvincible;
+  }
+  if (options?.biomeLocked !== undefined) {
+    state.biomeLocked = options.biomeLocked;
+  }
+  if (options?.debugSpeedOverride !== undefined) {
+    state.debugSpeedOverride = options.debugSpeedOverride;
+  }
+  if (options?.debugShowHitboxes !== undefined) {
+    state.debugShowHitboxes = options.debugShowHitboxes;
+  }
+
+  const startingLives = Math.max(
+    1,
+    Math.min(99, Math.floor(options?.startingLives ?? state.startingLives ?? 1)),
+  );
+  state.startingLives = startingLives;
+  state.lives = startingLives;
 
   const initialScore = Math.max(0, Math.floor(options?.initialScore ?? 0));
   const initialBiome: BiomeId = options?.initialBiome ?? getBiomeForScore(initialScore);
@@ -189,7 +214,10 @@ export function startGame(state: GameState, options?: StartRunOptions): void {
   state.phase = 'playing';
   state.elapsed = 0;
   state.distance = 0;
-  state.riverSpeed = GAME_CONFIG.baseSpeed;
+  state.riverSpeed =
+    state.debugSpeedOverride !== null
+      ? Math.max(120, Math.min(GAME_CONFIG.maxSpeed, state.debugSpeedOverride))
+      : Math.min(GAME_CONFIG.maxSpeed, GAME_CONFIG.baseSpeed + initialScore * GAME_CONFIG.speedPerScore);
   state.score = initialScore;
   state.runFood = 0;
   state.goldenCollected = 0;
@@ -395,27 +423,169 @@ export function createPowerUpPickup(
   };
 }
 
-export function checkObstacleCollision(fish: FishState, obstacle: Obstacle): boolean {
+export interface HitboxRect {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+export function getFishHitbox(fish: FishState): HitboxRect {
   const fishInsetX = GAME_CONFIG.fishHalfWidth * 0.8;
   const fishInsetY = GAME_CONFIG.fishHalfHeight * 0.78;
-  const fishLeft = fish.x - fishInsetX;
-  const fishRight = fish.x + fishInsetX;
-  const fishTop = fish.y - fishInsetY;
-  const fishBottom = fish.y + fishInsetY;
+  return {
+    left: fish.x - fishInsetX,
+    right: fish.x + fishInsetX,
+    top: fish.y - fishInsetY,
+    bottom: fish.y + fishInsetY,
+  };
+}
 
+export function getObstacleHitbox(obstacle: Obstacle): HitboxRect {
   const obsSideInset = obstacle.kind === 'rock' ? 9 : obstacle.kind === 'ice' ? 8 : 6;
   const obsTopInset = obstacle.kind === 'rock' ? 6 : obstacle.kind === 'ice' ? 3 : 4;
-  const obsLeft = obstacle.x - obstacle.width / 2 + obsSideInset;
-  const obsRight = obstacle.x + obstacle.width / 2 - obsSideInset;
-  const obsTop = -obstacle.heightAboveWater + obsTopInset;
-  const obsBottom = obstacle.depthBelowWater;
+  return {
+    left: obstacle.x - obstacle.width / 2 + obsSideInset,
+    right: obstacle.x + obstacle.width / 2 - obsSideInset,
+    top: -obstacle.heightAboveWater + obsTopInset,
+    bottom: obstacle.depthBelowWater,
+  };
+}
+
+export function checkObstacleCollision(fish: FishState, obstacle: Obstacle): boolean {
+  const fishBox = getFishHitbox(fish);
+  const obsBox = getObstacleHitbox(obstacle);
 
   return (
-    fishRight > obsLeft &&
-    fishLeft < obsRight &&
-    fishBottom > obsTop &&
-    fishTop < obsBottom
+    fishBox.right > obsBox.left &&
+    fishBox.left < obsBox.right &&
+    fishBox.bottom > obsBox.top &&
+    fishBox.top < obsBox.bottom
   );
+}
+
+export function setGameBiome(
+  state: GameState,
+  biome: BiomeId,
+  options?: { smooth?: boolean; clearObstacles?: boolean },
+): boolean {
+  const changed = state.biome !== biome;
+  const smooth = options?.smooth ?? true;
+
+  if (changed) {
+    if (smooth) {
+      state.prevBiome = state.biome;
+      state.biome = biome;
+      state.biomeTransition = 0;
+    } else {
+      state.prevBiome = biome;
+      state.biome = biome;
+      state.biomeTransition = 1;
+    }
+    state.biomeBannerTimer = GAME_CONFIG.biomeBannerSeconds;
+    state.biomeBannerText = BIOME_LABELS[biome];
+    if (biome === 'ice') {
+      state.shownIceHint = false;
+    }
+  } else if (!smooth) {
+    state.prevBiome = biome;
+    state.biomeTransition = 1;
+  }
+
+  if (options?.clearObstacles) {
+    state.obstacles = [];
+    state.spawnTimer = 0.75;
+  }
+  return changed;
+}
+
+export function setGameLives(state: GameState, lives: number): void {
+  const clamped = Math.max(1, Math.min(99, Math.floor(lives)));
+  state.startingLives = clamped;
+  if (state.phase !== 'gameover') {
+    state.lives = clamped;
+  }
+}
+
+export function setGameScore(state: GameState, score: number): void {
+  const clamped = Math.max(0, Math.min(999999, Math.floor(score)));
+  state.score = clamped;
+  state.bestScore = Math.max(state.bestScore, clamped);
+}
+
+export function grantDebugPowerUp(
+  state: GameState,
+  kind: PowerUpKind,
+  randomFn: () => number = Math.random,
+): void {
+  const x = state.fish.x;
+  const y = state.fish.y;
+  if (kind === 'shield') {
+    state.activePowerUps.shieldCharges = Math.min(9, state.activePowerUps.shieldCharges + 1);
+    pushLabel(state, x, y - 20, 'SHIELD!', true, 'powerup');
+  } else if (kind === 'magnet_boost') {
+    state.activePowerUps.magnetTimer = Math.max(
+      state.activePowerUps.magnetTimer,
+      GAME_CONFIG.magnetBoostDuration,
+    );
+    pushLabel(state, x, y - 20, 'MAGNET!', true, 'powerup');
+  } else {
+    state.activePowerUps.goldenFrenzyTimer = Math.max(
+      state.activePowerUps.goldenFrenzyTimer,
+      GAME_CONFIG.goldenFrenzyDuration,
+    );
+    pushLabel(state, x, y - 20, 'GOLDEN!', true, 'gold');
+  }
+  spawnSparkles(state, x, y, randomFn, kind === 'golden_frenzy', 10);
+}
+
+export function spawnDebugGoldenBurst(
+  state: GameState,
+  randomFn: () => number = Math.random,
+): void {
+  const startX = state.fish.x + 150;
+  for (let i = 0; i < 5; i += 1) {
+    const fx = startX + i * 38;
+    const arch = Math.sin((i / 4) * Math.PI) * -42;
+    let fy = GAME_CONFIG.swimY - 8 + arch;
+    for (const obs of state.obstacles) {
+      if (Math.abs(fx - obs.x) < obs.width / 2 + 44) {
+        fy = obs.clearance === 'jump' ? -obs.heightAboveWater - 48 : GAME_CONFIG.diveY + 8;
+      }
+    }
+    state.foodItems.push(createFoodItem(state.nextPickupId, 'golden', fx, fy));
+    state.nextPickupId += 1;
+  }
+  spawnSparkles(state, startX + 76, GAME_CONFIG.swimY - 26, randomFn, true, 8);
+}
+
+export function clearGameObstacles(state: GameState): void {
+  state.obstacles = [];
+  state.spawnTimer = 0.8;
+}
+
+export function reviveFish(
+  state: GameState,
+  lives = 1,
+  randomFn: () => number = Math.random,
+): boolean {
+  if (state.phase !== 'gameover') {
+    return false;
+  }
+  const clampedLives = Math.max(1, Math.min(99, Math.floor(lives)));
+  state.phase = 'playing';
+  state.lives = clampedLives;
+  state.fish.bonked = false;
+  state.fish.inAir = false;
+  state.fish.diving = false;
+  state.fish.fastDropping = false;
+  state.fish.y = GAME_CONFIG.swimY;
+  state.fish.vy = 0;
+  state.activePowerUps.invincibleTimer = 1.6;
+  state.obstacles = state.obstacles.filter((obs) => Math.abs(obs.x - state.fish.x) > 180);
+  spawnBubbles(state, state.fish.x, Math.max(10, state.fish.y), 12, randomFn);
+  pushLabel(state, state.fish.x + 8, state.fish.y - 26, 'REVIVED!', true, 'powerup');
+  return true;
 }
 
 export function isFoodPositionSafe(x: number, y: number, obstacles: Obstacle[]): boolean {
@@ -782,6 +952,13 @@ export function stepGame(
   if (state.phase === 'title') {
     state.elapsed += dt;
     state.distance += GAME_CONFIG.baseSpeed * 0.6 * dt;
+    if (state.biomeTransition < 1) {
+      state.biomeTransition = Math.min(
+        1,
+        state.biomeTransition + dt / GAME_CONFIG.biomeTransitionSeconds,
+      );
+    }
+    state.biomeBannerTimer = Math.max(0, state.biomeBannerTimer - dt);
     state.fish.tailPhase += dt * 9;
     state.fish.y = GAME_CONFIG.swimY + Math.sin(state.elapsed * 2.8) * 3.5;
     state.fish.pitch = Math.cos(state.elapsed * 2.8) * 0.05;
@@ -810,12 +987,16 @@ export function stepGame(
 
   // Playing phase: escalating speed curve so runs grow exciting and don't last forever
   state.elapsed += dt;
-  state.riverSpeed = Math.min(
+  const naturalSpeed = Math.min(
     GAME_CONFIG.maxSpeed,
     GAME_CONFIG.baseSpeed +
       state.elapsed * GAME_CONFIG.speedPerSecond +
       state.score * GAME_CONFIG.speedPerScore,
   );
+  state.riverSpeed =
+    state.debugSpeedOverride !== null
+      ? Math.max(120, Math.min(GAME_CONFIG.maxSpeed, state.debugSpeedOverride))
+      : naturalSpeed;
   state.distance += state.riverSpeed * dt;
   state.hitShakeTimer = Math.max(0, state.hitShakeTimer - dt);
 
@@ -1082,7 +1263,7 @@ export function stepGame(
       });
     }
 
-    if (active.invincibleTimer <= 0 && checkObstacleCollision(fish, obs)) {
+    if (!state.debugInvincible && active.invincibleTimer <= 0 && checkObstacleCollision(fish, obs)) {
       if (active.shieldCharges > 0) {
         active.shieldCharges -= 1;
         active.invincibleTimer = GAME_CONFIG.invincibleAfterShieldBreak;
@@ -1096,7 +1277,30 @@ export function stepGame(
         spawnSplash(state, fish.x, Math.min(0, fish.y), 10, 1.0, randomFn);
         pushLabel(state, fish.x + 8, Math.min(fish.y - 26, -24), 'SHIELD!', true, 'powerup');
         events.push('shield_break');
+      } else if (state.lives > 1) {
+        state.lives -= 1;
+        active.invincibleTimer = GAME_CONFIG.invincibleAfterShieldBreak;
+        state.hitShakeTimer = 0.2;
+        if (obs.kind === 'ice') {
+          fish.inAir = true;
+          fish.vy = -340;
+          fish.diving = false;
+        }
+        spawnBubbles(state, fish.x, Math.max(10, fish.y), 10, randomFn);
+        spawnSplash(state, fish.x, Math.min(0, fish.y), 12, 1.1, randomFn);
+        pushLabel(
+          state,
+          fish.x + 8,
+          Math.min(fish.y - 26, -24),
+          `${state.lives} ${state.lives === 1 ? 'LIFE' : 'LIVES'}`,
+          true,
+          'powerup',
+        );
+        events.push(
+          obs.kind === 'log' ? 'hit_log' : obs.kind === 'ice' ? 'hit_ice' : 'hit_rock',
+        );
       } else {
+        state.lives = 0;
         state.phase = 'gameover';
         state.fish.bonked = true;
         state.fish.diving = false;
@@ -1116,6 +1320,7 @@ export function stepGame(
 
     if (!obs.cleared && obs.x + obs.width / 2 < fish.x - 24) {
       obs.cleared = true;
+      const prevScore = state.score;
       state.score += 1;
       state.streak += 1;
       if (obs.kind === 'log') {
@@ -1126,13 +1331,14 @@ export function stepGame(
       events.push('score');
 
       // Check smooth biome transition every 50 points
-      const nextBiome = getBiomeForScore(state.score);
-      if (nextBiome !== state.biome) {
-        state.prevBiome = state.biome;
-        state.biome = nextBiome;
-        state.biomeTransition = 0;
-        state.biomeBannerTimer = GAME_CONFIG.biomeBannerSeconds;
-        state.biomeBannerText = BIOME_LABELS[nextBiome];
+      const prevScoreBiome = getBiomeForScore(prevScore);
+      const nextScoreBiome = getBiomeForScore(state.score);
+      if (!state.biomeLocked && nextScoreBiome !== prevScoreBiome) {
+        const targetBiome =
+          state.biome === prevScoreBiome
+            ? nextScoreBiome
+            : BIOME_ORDER[(BIOME_ORDER.indexOf(state.biome) + 1) % BIOME_ORDER.length];
+        setGameBiome(state, targetBiome, { smooth: true });
         state.spawnTimer = Math.max(state.spawnTimer, 1.35);
         events.push('biome_change');
       }

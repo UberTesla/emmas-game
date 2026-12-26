@@ -10,6 +10,7 @@ import {
   createDefaultProfile,
   getUpgradeCost,
   sanitizeProfile,
+  unlockAllInProfile,
 } from './catalog';
 
 describe('economy and cosmetics catalog', () => {
@@ -92,5 +93,24 @@ describe('economy and cosmetics catalog', () => {
     expect(sanitized.upgrades.goldenLuck).toBe(0);
     expect(sanitized.equippedAccessory).toBe('none');
     expect(sanitized.unlockedSkins).toEqual(['sunburst', 'mint']);
+  });
+
+  it('unlocks all accessories, skins, max upgrades, and power-up stock for debug sandbox', () => {
+    const profile = createDefaultProfile();
+    profile.powerUps.shield = 5;
+    unlockAllInProfile(profile);
+
+    expect(profile.unlockedAccessories).toContain('top_hat');
+    expect(profile.unlockedAccessories.length).toBe(ACCESSORY_LIST.length);
+    expect(profile.unlockedSkins).toContain('golden');
+    expect(profile.upgrades).toEqual({
+      magnet: 3,
+      goldenLuck: 3,
+      shieldStart: 3,
+      finPower: 3,
+    });
+    expect(profile.powerUps.shield).toBe(5);
+    expect(profile.powerUps.magnet_boost).toBe(3);
+    expect(profile.powerUps.golden_frenzy).toBe(3);
   });
 });

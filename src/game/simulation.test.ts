@@ -10,6 +10,11 @@ import {
   releaseJump,
   requestDive,
   requestJump,
+  reviveFish,
+  setGameBiome,
+  setGameLives,
+  setGameScore,
+  spawnDebugGoldenBurst,
   startGame,
   stepGame,
   togglePause,
@@ -288,5 +293,108 @@ describe('river fish simulation', () => {
     const rock = createObstacle(1, 'rock', fish.x, 0);
     fish.y = -rock.heightAboveWater - GAME_CONFIG.fishHalfHeight + 5;
     expect(checkObstacleCollision(fish, rock)).toBe(false);
+  });
+
+  it('ignores rock, log, and ice collisions when debugInvincible is enabled while scoring clears', () => {
+    const state = createGameState();
+    startGame(state, { debugInvincible: true });
+    state.spawnTimer = 100;
+    state.foodSpawnTimer = 100;
+    state.powerUpSpawnTimer = 100;
+    state.obstacles.push(
+      createObstacle(1, 'log', GAME_CONFIG.fishX + 20, 0),
+      createObstacle(2, 'ice', GAME_CONFIG.fishX + 160, 0),
+      createObstacle(3, 'rock', GAME_CONFIG.fishX + 300, 0),
+    );
+    requestDive(state);
+    for (let i = 0; i < 160; i += 1) {
+      stepGame(state, FIXED_DT, seededRandom(101));
+    }
+    expect(state.phase).toBe('playing');
+    expect(state.score).toBe(3);
+  });
+
+  it('decrements adjustable lives with invincibility frames and ice bounce until reaching zero', () => {
+    const state = createGameState();
+    startGame(state, { initialBiome: 'ice', startingLives: 3 });
+    state.spawnTimer = 100;
+    state.obstacles.push(createObstacle(1, 'ice', GAME_CONFIG.fishX + 50, 0));
+
+    let hitCount = 0;
+    for (let i = 0; i < 40; i += 1) {
+      const evts = stepGame(state, FIXED_DT, seededRandom(102));
+      if (evts.includes('hit_ice')) {
+        hitCount += 1;
+        break;
+      }
+    }
+    expect(hitCount).toBe(1);
+    expect(state.lives).toBe(2);
+    expect(state.phase).toBe('playing');
+    expect(state.activePowerUps.invincibleTimer).toBeGreaterThan(0);
+    expect(state.fish.inAir).toBe(true);
+    expect(state.fish.vy).toBeLessThan(0);
+
+    // Clear invincibility and lose remaining 2 lives -> gameover
+    state.activePowerUps.invincibleTimer = 0;
+    state.fish.inAir = false;
+    state.fish.y = GAME_CONFIG.swimY;
+    state.obstacles = [createObstacle(2, 'log', GAME_CONFIG.fishX + 10, 0)];
+    stepGame(state, FIXED_DT, seededRandom(103));
+    expect(state.lives).toBe(1);
+    expect(state.phase).toBe('playing');
+
+    state.activePowerUps.invincibleTimer = 0;
+    state.obstacles = [createObstacle(3, 'log', GAME_CONFIG.fishX + 10, 0)];
+    stepGame(state, FIXED_DT, seededRandom(104));
+    expect(state.lives).toBe(0);
+    expect(state.phase).toBe('gameover');
+
+    expect(reviveFish(state, 4, seededRandom(105))).toBe(true);
+    expect(state.phase).toBe('playing');
+    expect(state.lives).toBe(4);
+    expect(state.activePowerUps.invincibleTimer).toBeGreaterThan(0);
+  });
+
+  it('switches biomes smoothly in title and playing phases without snapping back and respects biomeLocked', () => {
+    const state = createGameState();
+    setGameBiome(state, 'aurora', { smooth: true });
+    expect(state.biome).toBe('aurora');
+    expect(state.biomeTransition).toBe(0);
+
+    stepGame(state, 2, seededRandom(201));
+    expect(state.biomeTransition).toBeGreaterThan(0);
+
+    // Start run at score 5 in aurora: clearing obstacle to score 6 must NOT snap back to forest
+    startGame(state, { initialBiome: 'aurora', initialScore: 5 });
+    state.spawnTimer = 100;
+    state.obstacles.push(createObstacle(1, 'rock', GAME_CONFIG.fishX - 90, 0));
+    stepGame(state, FIXED_DT, seededRandom(202));
+    expect(state.score).toBe(6);
+    expect(state.biome).toBe('aurora');
+
+    // Lock biome and cross 50-point milestone: must stay in aurora
+    state.biomeLocked = true;
+    setGameScore(state, 49);
+    state.obstacles.push(createObstacle(2, 'rock', GAME_CONFIG.fishX - 90, 0));
+    const events = stepGame(state, FIXED_DT, seededRandom(203));
+    expect(state.score).toBe(50);
+    expect(state.biome).toBe('aurora');
+    expect(events).not.toContain('biome_change');
+  });
+
+  it('respects debugSpeedOverride, setGameLives, and spawnDebugGoldenBurst', () => {
+    const state = createGameState();
+    setGameLives(state, 5);
+    expect(state.startingLives).toBe(5);
+    startGame(state, { debugSpeedOverride: 510 });
+    expect(state.lives).toBe(5);
+    stepGame(state, FIXED_DT, seededRandom(301));
+    expect(state.riverSpeed).toBe(510);
+
+    state.foodItems = [];
+    spawnDebugGoldenBurst(state, seededRandom(302));
+    expect(state.foodItems.length).toBe(5);
+    expect(state.foodItems.every((f) => f.kind === 'golden')).toBe(true);
   });
 });
